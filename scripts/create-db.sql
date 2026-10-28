@@ -1,0 +1,1 @@
+IF DB_ID('vbank') IS NULL CREATE DATABASE vbank;

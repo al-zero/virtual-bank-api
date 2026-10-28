@@ -1,0 +1,96 @@
+spring:
+  application:
+    name: virtual-bank-api
+  datasource:
+    url: jdbc:sqlserver://localhost:1433;databaseName=vbank;encrypt=true;trustServerCertificate=true
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:Vbank_Dev_Passw0rd!}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        # Instant columns are DATETIME2 (not datetimeoffset); store everything as UTC
+        type:
+          preferred_instant_jdbc_type: TIMESTAMP
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+app:
+  public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
+  jwt:
+    # Must be at least 32 characters. Override with JWT_SECRET outside local development.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+    access-ttl-minutes: 15
+    refresh-ttl-days: 7
+  lockout:
+    max-attempts: 3
+    lock-minutes: 15
+  activation:
+    email-token-hours: 24
+    sms-code-minutes: 10
+    max-code-attempts: 5
+    resend-per-hour: 3
+  reset:
+    token-minutes: 30
+  rate-limit:
+    auth-requests-per-minute: 20
+
+#spring:
+#  application:
+#    name: virtual-bank-api
+#  datasource:
+#    url: jdbc:sqlserver://localhost:1433;databaseName=vbank;encrypt=true;trustServerCertificate=true
+#    username: ${DB_USER:sa}
+#    password: ${DB_PASSWORD:Vbank_Dev_Passw0rd!}
+#  jpa:
+#    open-in-view: false
+#    hibernate:
+#      type:
+#        preferred_instant_jdbc_type: TIMESTAMP
+#      jdbc:
+#        time_zone: UTC
+#      ddl-auto: validate
+#  flyway:
+#    enabled: true
+#
+#server:
+#  port: 8080
+#
+#management:
+#  endpoints:
+#    web:
+#      exposure:
+#        include: health
+#
+#app:
+#  public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
+#  jwt:
+#    # Must be at least 32 characters. Override with JWT_SECRET outside local development.
+#    secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+#    access-ttl-minutes: 15
+#    refresh-ttl-days: 7
+#  lockout:
+#    max-attempts: 3
+#    lock-minutes: 15
+#  activation:
+#    email-token-hours: 24
+#    sms-code-minutes: 10
+#    max-code-attempts: 5
+#    resend-per-hour: 3
+#  reset:
+#    token-minutes: 30
+#  rate-limit:
+#    auth-requests-per-minute: 20
