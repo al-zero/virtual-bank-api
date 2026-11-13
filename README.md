@@ -1,4 +1,4 @@
-# Virtual Bank API (phase 1)
+# Virtual Bank API (phases 1 and 3)
 
 Spring Boot 3.3 / Java 21 / SQL Server. Phase 1 covers register, activation, login with lockout,
 refresh, logout, forgot and reset password, and the virtual account created at registration.
@@ -48,7 +48,15 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
 | POST | /auth/forgot-password | Always 202 |
 | POST | /auth/reset-password | Clears the lock and revokes all refresh tokens |
 | GET | /me, /me/security-events | Bearer token |
-| GET | /accounts/me | Account number, status, balance |
+| GET | /accounts/me | First (registration) account: number, status, balance |
+| GET | /accounts | All of the user's accounts, one per currency |
+| POST | /accounts | `{currency}` opens an account in another supported currency (USD, ZWG) |
+| GET | /accounts/{number} | Balance plus today's transfer limits and usage |
+| GET | /accounts/{number}/transactions?page=&size= | History, newest first, with `hasMore` |
+| GET | /accounts/lookup/{number} | Recipient check before sending: currency and masked name ("Alice T.") |
+| PUT | /me/pin | `{password, pin}` sets or changes the 6-digit transaction PIN; also clears a PIN lock |
+| POST | /transfers | `{fromAccountNumber, toAccountNumber, amount, description?, pin}`, optional `Idempotency-Key` header |
+| POST | /dev/fund | `{accountNumber, amount}` test money; only with `DEV_TOOLS_ENABLED=true` |
 
 ## Rules implemented
 
@@ -59,6 +67,32 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
 - Tokens, refresh tokens and SMS codes are stored hashed. Passwords use BCrypt (cost 12).
 - Events (`user.registered`, `user.activated`, `password.reset.requested`, `security.event`) go to the
   `outbox_events` table through `EventPublisher`. Kafka comes in phase 4.
+
+## Ledger and transfers (phase 3)
+
+- Every movement is one `ledger_transactions` row plus two `ledger_entries` (signed amounts that sum to zero).
+  Both tables are append-only, enforced by database triggers; corrections will be reversing transactions.
+- `accounts.balance` is a cache of the entry sum, changed only by `LedgerService`. The `version` column makes a
+  concurrent change fail instead of overwriting; `TransferService` retries up to 5 times from fresh balances
+  and limits, so neither the balance nor the daily limit can be raced past.
+- System accounts (`kind = SYSTEM`, e.g. `FUNDING`) are the bank's side of a posting and may go negative.
+  All balances together always sum to zero.
+- Transfers are same-currency only for now (`CURRENCY_MISMATCH` otherwise). Limits per currency are in
+  `app.accounts.currencies`; the daily limit resets at midnight UTC.
+- The PIN has its own 3-strike, 30-minute lock (`PinAttemptPolicy`), separate from the login lock. Wrong PIN
+  returns 422 `INVALID_PIN` with `attemptsLeft` (not 401, so clients do not mistake it for an expired session).
+- Error codes: `PIN_NOT_SET`, `INVALID_PIN`, `PIN_LOCKED`, `WEAK_PIN`, `INSUFFICIENT_FUNDS`, `SELF_TRANSFER`,
+  `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CURRENCY_MISMATCH`, `LIMIT_PER_TRANSFER`, `LIMIT_DAILY`,
+  `IDEMPOTENCY_KEY_REUSED`, `CONCURRENT_UPDATE`.
+
+The Postman collection `postman/Virtual Bank API.postman_collection.json` covers phases 1 and 3. Set the
+`email`/`password` and `recipientEmail`/`recipientPassword` collection variables to two activated users, then run the
+"Phase 3 - Ledger & transfers" folder in order. From the terminal:
+`postman collection run "postman/Virtual Bank API.postman_collection.json" -i "Phase 3 - Ledger & transfers"`.
+
+To try transfers locally, start with `DEV_TOOLS_ENABLED=true mvn spring-boot:run`, set a PIN, fund an account
+through `/dev/fund`, then send. When querying the database with `sqlcmd`, pass `-I`: the filtered unique indexes
+on `accounts` need `QUOTED_IDENTIFIER ON` for any insert or update.
 
 ## Known limits (deliberate for phase 1)
 

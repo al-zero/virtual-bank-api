@@ -16,6 +16,8 @@ spring:
           preferred_instant_jdbc_type: TIMESTAMP
         jdbc:
           time_zone: UTC
+        # Update rows in primary-key order so two transfers between the same accounts cannot deadlock
+        order_updates: true
   flyway:
     enabled: true
 
@@ -47,6 +49,22 @@ app:
     token-minutes: 30
   rate-limit:
     auth-requests-per-minute: 20
+  accounts:
+    default-currency: USD
+    # Supported currencies and their transfer limits (amounts in that currency)
+    currencies:
+      USD:
+        per-transfer-max: 1000.00
+        daily-max: 5000.00
+      ZWG:
+        per-transfer-max: 25000.00
+        daily-max: 100000.00
+  pin:
+    max-attempts: 3
+    lock-minutes: 30
+  dev-tools:
+    # Enables POST /api/v1/dev/fund to credit test money. Never turn on outside local development.
+    enabled: ${DEV_TOOLS_ENABLED:false}
 
 #spring:
 #  application:

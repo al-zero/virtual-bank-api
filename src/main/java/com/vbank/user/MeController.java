@@ -24,7 +24,7 @@ public class MeController {
     }
 
     public record ProfileResponse(Long id, String fullName, String email, String mobile, UserStatus status,
-                                  String tier, boolean emailVerified, boolean mobileVerified) {}
+                                  String tier, boolean emailVerified, boolean mobileVerified, boolean pinSet) {}
 
     public record SecurityEventResponse(String type, String ip, String details, Instant at) {}
 
@@ -33,7 +33,7 @@ public class MeController {
         User u = users.findById(userId)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Unknown user"));
         return new ProfileResponse(u.getId(), u.getFullName(), u.getEmail(), u.getMobile(), u.getStatus(),
-                u.getTier(), u.getEmailVerifiedAt() != null, u.getMobileVerifiedAt() != null);
+                u.getTier(), u.getEmailVerifiedAt() != null, u.getMobileVerifiedAt() != null, u.getPinHash() != null);
     }
 
     @GetMapping("/security-events")

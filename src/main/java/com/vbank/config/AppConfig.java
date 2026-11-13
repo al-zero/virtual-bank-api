@@ -1,6 +1,7 @@
 package com.vbank.config;
 
 import com.vbank.auth.LoginAttemptPolicy;
+import com.vbank.pin.PinAttemptPolicy;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.context.annotation.Bean;
@@ -25,5 +26,10 @@ public class AppConfig {
     @Bean
     LoginAttemptPolicy loginAttemptPolicy(AppProperties props) {
         return new LoginAttemptPolicy(props.lockout().maxAttempts(), Duration.ofMinutes(props.lockout().lockMinutes()));
+    }
+
+    @Bean
+    PinAttemptPolicy pinAttemptPolicy(AppProperties props) {
+        return new PinAttemptPolicy(props.pin().maxAttempts(), Duration.ofMinutes(props.pin().lockMinutes()));
     }
 }

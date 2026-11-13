@@ -11,3 +11,4 @@ public class VirtualBankApplication {
         SpringApplication.run(VirtualBankApplication.class, args);
     }
 }
+

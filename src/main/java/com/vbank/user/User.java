@@ -31,7 +31,7 @@ public class User {
 
     private String tier = "BASIC";
 
-    // Reserved for phase 3 (transaction PIN); columns exist from day one.
+    // Transaction PIN, with its own failed counter and lock (see PinAttemptPolicy).
     private String pinHash;
     private int pinFailedAttempts;
     private Instant pinLockedUntil;
