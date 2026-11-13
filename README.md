@@ -114,6 +114,24 @@ Money from outside always lands in the virtual account first; rails never pay ea
 - `MOCK` rail (only with `DEV_TOOLS_ENABLED=true`): a simulated provider; opening its approval URL completes
   the top-up. Lets the whole flow run locally without keys. It is labelled `simulated` in `/rails`.
 
+### Withdrawals (payouts)
+
+`POST /api/v1/withdrawals` (`accountNumber`, `amount`, `rail`, `destination`, `pin`, optional `Idempotency-Key`).
+Money is never sent before it is held:
+
+1. **PAYOUT**: customer → `PAYOUT_HOLD` system account, together with a CREATED `rail_transfers` row (direction OUT).
+2. The rail is asked to pay, outside any transaction, with the row's id as the provider's idempotency key.
+3. **PAYOUT_SENT** (hold → the rail's account) when the rail confirms, or **PAYOUT_RETURNED** (hold → customer)
+   when it says it never will. An unclear answer (timeout, 5xx) changes nothing: the money stays held and
+   `POST /withdrawals/{id}/refresh`, a payout webhook or the one-minute sweep asks again with the same id.
+
+- **PayPal** pays to a PayPal email (Payouts API). `UNCLAIMED` (the email has no PayPal account yet) stays
+  processing; PayPal returns it after 30 days and the customer is refunded automatically.
+- **Simulated payout** (T39, `app.rails.simulated-payout`): for rails without a payout API (EcoCash, Square, ...).
+  Clearly labelled; the ledger moves the money out like a real payout but nothing reaches the destination.
+- Withdrawals share the daily limit with transfers; a returned withdrawal no longer counts.
+- Events: `payout.completed`, `payout.failed`. Webhooks: add `PAYMENT.PAYOUTS-ITEM.*` to the PayPal webhook.
+
 ### PayPal sandbox setup (T34)
 
 1. Sign in at developer.paypal.com → Apps & Credentials → **Sandbox** → Create App (type Merchant).
@@ -121,7 +139,8 @@ Money from outside always lands in the virtual account first; rails never pay ea
 2. Under Testing Tools → Sandbox Accounts there is a personal (buyer) test account; use it to approve payments.
 3. Webhooks need a public HTTPS URL. Expose the API (e.g. `ngrok http 8080`), set `PUBLIC_BASE_URL` to it, and
    on the same app add a webhook to `<PUBLIC_BASE_URL>/api/v1/webhooks/paypal` with the events
-   `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`. Copy its Webhook ID.
+   `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED` and all
+   `PAYMENT.PAYOUTS-ITEM.*` events. Copy its Webhook ID.
 4. Start the API with:
    ```bash
    PAYPAL_ENABLED=true PAYPAL_CLIENT_ID=... PAYPAL_CLIENT_SECRET=... PAYPAL_WEBHOOK_ID=... \
@@ -130,7 +149,7 @@ Money from outside always lands in the virtual account first; rails never pay ea
    Without the tunnel, top-ups still work through the return page; only webhooks need it.
 
 PayPal does not support ZWG, so PayPal top-ups are USD only (`app.rails.paypal.currencies`). Top-ups are capped
-at the currency's per-transfer limit. Payouts (money out) come next.
+at the currency's per-transfer limit.
 
 ## Known limits (deliberate for phase 1)
 

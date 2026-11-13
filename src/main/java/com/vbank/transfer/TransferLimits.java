@@ -34,7 +34,11 @@ public class TransferLimits {
     public Usage usage(Long accountId, String currency) {
         CurrencyLimits l = props.accounts().currencies().get(currency);
         Instant midnight = LocalDate.now(clock.withZone(ZoneOffset.UTC)).atStartOfDay(ZoneOffset.UTC).toInstant();
-        BigDecimal used = transactions.sumOutgoingSince(accountId, TransactionType.TRANSFER, midnight);
+        // Transfers and withdrawals share the daily limit; a withdrawal that came back no longer counts.
+        BigDecimal used = transactions.sumOutgoingSince(accountId, TransactionType.TRANSFER, midnight)
+                .add(transactions.sumOutgoingSince(accountId, TransactionType.PAYOUT, midnight))
+                .subtract(transactions.sumIncomingSince(accountId, TransactionType.PAYOUT_RETURNED, midnight))
+                .max(BigDecimal.ZERO);
         // Config values arrive via YAML as doubles (1000.0); show them as money.
         return new Usage(l.perTransferMax().setScale(2, RoundingMode.HALF_UP), l.dailyMax().setScale(2, RoundingMode.HALF_UP),
                 used.setScale(2, RoundingMode.HALF_UP));

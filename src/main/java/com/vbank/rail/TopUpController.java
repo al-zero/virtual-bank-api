@@ -46,8 +46,9 @@ public class TopUpController {
         this.props = props;
     }
 
+    /** {@code payoutDestination}: what a withdrawal asks for, EMAIL (PayPal) or TEXT. */
     public record RailInfo(String code, String name, boolean canPayIn, boolean canPayOut, Set<String> currencies,
-                           boolean simulated) {}
+                           boolean simulated, String payoutDestination) {}
 
     /** {@code client} is WEB or MOBILE: after paying, the user is sent back to that app. */
     public record StartRequest(
@@ -60,7 +61,8 @@ public class TopUpController {
     @GetMapping("/rails")
     public List<RailInfo> rails() {
         return rails.all().stream()
-                .map(r -> new RailInfo(r.code(), r.displayName(), r.canPayIn(), r.canPayOut(), r.currencies(), r.simulated()))
+                .map(r -> new RailInfo(r.code(), r.displayName(), r.canPayIn(), r.canPayOut(), r.currencies(), r.simulated(),
+                        r.canPayOut() ? r.payoutDestination().name() : null))
                 .sorted((a, b) -> Boolean.compare(a.simulated(), b.simulated()))
                 .toList();
     }

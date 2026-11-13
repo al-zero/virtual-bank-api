@@ -137,6 +137,7 @@ public class RailAccountController {
         }
 
         return new RailAccountView(code, rails.displayName(code).orElse(code), now, window, balances, rows, ledger,
-                transfers.countByRailAndStatus(code, RailTransferStatus.CREATED), warnings);
+                transfers.countByRailAndDirectionAndStatus(code, com.vbank.rail.RailDirection.IN, RailTransferStatus.CREATED),
+                warnings);
     }
 }

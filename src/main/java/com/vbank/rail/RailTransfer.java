@@ -49,6 +49,15 @@ public class RailTransfer {
     private String failureReason;
     private Long ledgerTransactionId;
 
+    /** Withdrawals: where the money goes, e.g. a PayPal email. */
+    private String destination;
+
+    /** The provider's own status word when it says more than ours, e.g. UNCLAIMED. */
+    private String providerStatus;
+
+    /** Withdrawals: the second posting, PAYOUT_SENT or PAYOUT_RETURNED. */
+    private Long settleTransactionId;
+
     /** Lets the webhook and the user's own capture race safely: the loser retries and sees COMPLETED. */
     @Version
     private long version;

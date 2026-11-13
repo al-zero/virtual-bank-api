@@ -78,6 +78,10 @@ app:
     mobile-api-base-url: ${MOBILE_API_BASE_URL:http://10.0.2.2:8080}
     mobile-deep-link: vbank://app/topup/
   rails:
+    # T39: withdrawals for rails without a payout API. Clearly labelled "simulated"; no real money is sent.
+    simulated-payout:
+      enabled: ${SIMULATED_PAYOUTS_ENABLED:true}
+      currencies: USD,ZWG
     paypal:
       # Sandbox app from developer.paypal.com > Apps & Credentials > Sandbox. Keys come from
       # PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET (or put them here locally; never commit them).

@@ -16,4 +16,8 @@ public interface LedgerTransactionRepository extends JpaRepository<LedgerTransac
     @Query("select coalesce(sum(t.amount), 0) from LedgerTransaction t "
             + "where t.sourceAccountId = :accountId and t.type = :type and t.createdAt >= :since")
     BigDecimal sumOutgoingSince(Long accountId, TransactionType type, Instant since);
+
+    @Query("select coalesce(sum(t.amount), 0) from LedgerTransaction t "
+            + "where t.destinationAccountId = :accountId and t.type = :type and t.createdAt >= :since")
+    BigDecimal sumIncomingSince(Long accountId, TransactionType type, Instant since);
 }

@@ -41,7 +41,7 @@ class PayPalAdapterTest {
     void setUp() {
         AppProperties props = new AppProperties(null, null, null, null, null, null, null, null,
                 new AppProperties.Rails(new AppProperties.PayPal(true, BASE, "client", "secret", "WH-1",
-                        Set.of("USD"), "Virtual Bank")), null, null);
+                        Set.of("USD"), "Virtual Bank"), null), null, null);
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         paypal = new PayPalAdapter(props, builder, new ObjectMapper(),
@@ -263,6 +263,82 @@ class PayPalAdapterTest {
 
         assertEquals("TOKEN", paypal.token());
         server.verify();
+    }
+
+    @Test
+    void sendsAPayoutToAnEmailOnceAndReportsItPending() {
+        expectToken();
+        server.expect(requestTo(BASE + "/v1/payments/payouts"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("PayPal-Request-Id", "payout-wd-1"))
+                .andExpect(jsonPath("$.sender_batch_header.sender_batch_id").value("wd-1"))
+                .andExpect(jsonPath("$.items[0].receiver").value("me@example.com"))
+                .andExpect(jsonPath("$.items[0].amount.value").value("30.00"))
+                .andExpect(jsonPath("$.items[0].amount.currency").value("USD"))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("""
+                        {"batch_header":{"payout_batch_id":"BATCH-9","batch_status":"PENDING"}}
+                        """));
+
+        var r = paypal.payOut("wd-1", new Money(new BigDecimal("30"), "USD"), "me@example.com", "Withdrawal");
+
+        assertEquals(com.vbank.rail.PaymentRailAdapter.PayoutStatus.PENDING, r.status());
+        assertEquals("BATCH-9", r.providerReference());
+    }
+
+    @Test
+    void aPayoutPayPalRefusesOutrightFailsSoTheMoneyCanGoBack() {
+        expectToken();
+        server.expect(requestTo(BASE + "/v1/payments/payouts"))
+                .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"name\":\"INSUFFICIENT_FUNDS\"}"));
+
+        var r = paypal.payOut("wd-1", TEN_USD, "me@example.com", "Withdrawal");
+
+        assertEquals(com.vbank.rail.PaymentRailAdapter.PayoutStatus.FAILED, r.status());
+        assertTrue(r.failureReason().contains("not enough funds"));
+    }
+
+    @Test
+    void aPayoutWithAnUnclearAnswerIsNotReportedAsFailed() {
+        expectToken();
+        server.expect(requestTo(BASE + "/v1/payments/payouts")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+
+        ApiException e = assertThrows(ApiException.class,
+                () -> paypal.payOut("wd-1", TEN_USD, "me@example.com", "Withdrawal"));
+        assertEquals("RAIL_UNAVAILABLE", e.getCode());
+    }
+
+    @Test
+    void readsPayoutItemStatuses() {
+        expectToken();
+        for (String[] c : new String[][] {{"SUCCESS", "COMPLETED"}, {"UNCLAIMED", "PENDING"}, {"RETURNED", "FAILED"}}) {
+            server.expect(requestTo(BASE + "/v1/payments/payouts/BATCH-9")).andRespond(withSuccess(
+                    "{\"batch_header\":{\"batch_status\":\"SUCCESS\"},\"items\":[{\"transaction_status\":\"" + c[0] + "\"}]}",
+                    MediaType.APPLICATION_JSON));
+        }
+
+        assertEquals("COMPLETED", paypal.payoutStatus("BATCH-9").status().name());
+        var unclaimed = paypal.payoutStatus("BATCH-9");
+        assertEquals("PENDING", unclaimed.status().name());
+        assertEquals("UNCLAIMED", unclaimed.providerStatus());
+        var returned = paypal.payoutStatus("BATCH-9");
+        assertEquals("FAILED", returned.status().name());
+        assertTrue(returned.failureReason().contains("returned"));
+    }
+
+    @Test
+    void aPayoutWebhookPointsAtItsBatch() {
+        String body = """
+                {"id":"WH-2","event_type":"PAYMENT.PAYOUTS-ITEM.SUCCEEDED","resource":{"payout_item_id":"I-1",
+                 "payout_batch_id":"BATCH-9","transaction_status":"SUCCESS"}}""";
+        expectToken();
+        server.expect(requestTo(BASE + "/v1/notifications/verify-webhook-signature"))
+                .andRespond(withSuccess("{\"verification_status\":\"SUCCESS\"}", MediaType.APPLICATION_JSON));
+
+        RailEvent e = paypal.verifyWebhook(signedHeaders(), body).orElseThrow();
+
+        assertEquals(EventKind.PAYOUT_UPDATED, e.kind());
+        assertEquals("BATCH-9", e.providerReference());
     }
 
     @Test

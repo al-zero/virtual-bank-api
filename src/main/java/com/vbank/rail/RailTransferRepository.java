@@ -13,4 +13,7 @@ public interface RailTransferRepository extends JpaRepository<RailTransfer, Long
     List<RailTransfer> findByUserIdOrderByIdDesc(Long userId, Pageable page);
     List<RailTransfer> findByPublicIdIn(java.util.Collection<String> publicIds);
     long countByRailAndStatus(String rail, RailTransferStatus status);
+    long countByRailAndDirectionAndStatus(String rail, RailDirection direction, RailTransferStatus status);
+    List<RailTransfer> findTop20ByDirectionAndStatusOrderByIdAsc(RailDirection direction, RailTransferStatus status);
+    List<RailTransfer> findByUserIdAndDirectionOrderByIdDesc(Long userId, RailDirection direction, Pageable page);
 }

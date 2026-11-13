@@ -70,12 +70,13 @@ public class TopUpService {
     private final AppProperties props;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final WithdrawalService withdrawals;
 
     public TopUpService(RailTransferRepository transfers, ProviderEventRepository providerEvents,
                         AccountRepository accounts, AccountService accountService, UserRepository users,
                         LedgerService ledger, LedgerTransactionRepository ledgerTransactions, PaymentRails rails,
                         AuditService audit, EventPublisher events, AppProperties props, TransactionTemplate tx,
-                        Clock clock) {
+                        Clock clock, WithdrawalService withdrawals) {
         this.transfers = transfers;
         this.providerEvents = providerEvents;
         this.accounts = accounts;
@@ -89,6 +90,7 @@ public class TopUpService {
         this.props = props;
         this.tx = tx;
         this.clock = clock;
+        this.withdrawals = withdrawals;
     }
 
     /** {@code client} (may be null) decides where the provider sends the user back to. */
@@ -346,6 +348,7 @@ public class TopUpService {
                 case PAYIN_APPROVED -> captureAndComplete(t);
                 case PAYIN_COMPLETED -> complete(t.getId(), e.captureId(), e.amount());
                 case PAYIN_FAILED -> markFailed(t.getId(), "Payment " + e.eventType().toLowerCase());
+                case PAYOUT_UPDATED -> withdrawals.onProviderUpdate(t);
             }
         }
         tx.executeWithoutResult(s -> providerEvents.findById(eventRowId).ifPresent(row -> {

@@ -43,6 +43,24 @@ public interface PaymentRailAdapter {
     /** Takes the money for an approved pay-in. Safe to call again for one that is already captured. */
     CaptureResult capturePayIn(String providerReference, Money expected);
 
+    /** What a payout needs from the user, so clients can ask for it: EMAIL (a PayPal email) or TEXT. */
+    default PayoutDestination payoutDestination() {
+        return PayoutDestination.TEXT;
+    }
+
+    /**
+     * Sends money out. Must be idempotent on {@code requestId}: calling again with the same id (after a timeout,
+     * say) returns the first payout instead of paying twice.
+     */
+    default PayoutResult payOut(String requestId, Money amount, String destination, String note) {
+        throw new UnsupportedOperationException(code() + " cannot pay out");
+    }
+
+    /** The current state of a payout started earlier. */
+    default PayoutResult payoutStatus(String providerReference) {
+        throw new UnsupportedOperationException(code() + " cannot pay out");
+    }
+
     /**
      * Checks that a webhook really came from the provider and turns it into a {@link RailEvent}.
      * Returns empty for event types this bank does not act on.
@@ -55,6 +73,14 @@ public interface PaymentRailAdapter {
 
     record PayInSession(String providerReference, String approvalUrl) {}
 
+    enum PayoutDestination { EMAIL, TEXT }
+
+    /** COMPLETED: the money left. FAILED: it did not and never will (refund the customer). PENDING: not decided yet. */
+    enum PayoutStatus { COMPLETED, PENDING, FAILED }
+
+    /** {@code providerStatus} is the provider's own word, e.g. UNCLAIMED (sent, recipient has not accepted yet). */
+    record PayoutResult(PayoutStatus status, String providerReference, String providerStatus, String failureReason) {}
+
     enum CaptureStatus { COMPLETED, PENDING, FAILED }
 
     /** {@code captured} is what the provider actually took, which is checked against what was asked for. */
@@ -66,7 +92,9 @@ public interface PaymentRailAdapter {
         /** The provider took the money. */
         PAYIN_COMPLETED,
         /** The provider refused or reversed the payment before it completed. */
-        PAYIN_FAILED
+        PAYIN_FAILED,
+        /** A payout's state changed; the handler asks the rail for the current state. */
+        PAYOUT_UPDATED
     }
 
     record RailEvent(String eventId, String eventType, EventKind kind, String providerReference, String captureId,

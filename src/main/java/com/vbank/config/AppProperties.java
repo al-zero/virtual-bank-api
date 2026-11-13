@@ -51,7 +51,13 @@ public record AppProperties(
     public record Clients(String webUrl, String mobileApiBaseUrl, String mobileDeepLink) {}
 
     /** External payment rails. Each one is switched on with its own {@code enabled} flag. */
-    public record Rails(PayPal paypal) {}
+    public record Rails(PayPal paypal, SimulatedPayout simulatedPayout) {}
+
+    /**
+     * T39: a clearly labelled payout for rails that cannot send money out (EcoCash, Square, ...). The ledger moves
+     * the money out exactly like a real payout, but nothing reaches the destination.
+     */
+    public record SimulatedPayout(boolean enabled, Set<String> currencies) {}
 
     /**
      * @param baseUrl    https://api-m.sandbox.paypal.com for the sandbox, https://api-m.paypal.com for live

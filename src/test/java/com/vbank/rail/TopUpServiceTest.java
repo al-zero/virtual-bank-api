@@ -164,7 +164,8 @@ class TopUpServiceTest {
                 null, null, new AppProperties.Clients("http://web.example", "http://phone.example", "vbank://app/topup/"), null);
 
         service = new TopUpService(transfers, providerEvents, accounts, accountService, users, ledger, ledgerTx,
-                new PaymentRails(List.of(rail)), mock(AuditService.class), events, props, new TransactionTemplate(tm), clock);
+                new PaymentRails(List.of(rail)), mock(AuditService.class), events, props, new TransactionTemplate(tm), clock,
+                mock(WithdrawalService.class));
     }
 
     private RailTransfer store(RailTransfer t) {

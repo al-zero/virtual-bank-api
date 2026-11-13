@@ -30,8 +30,8 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * PayPal through the REST API: Orders v2 for pay-ins and webhook signature verification.
- * Sandbox by default (api-m.sandbox.paypal.com). Payouts come later (canPayOut is false until then).
+ * PayPal through the REST API: Orders v2 for pay-ins, Payouts v1 for withdrawals to a PayPal email, webhook
+ * signature verification and the reporting API. Sandbox by default (api-m.sandbox.paypal.com).
  *
  * <p>Docs: developer.paypal.com/docs/api/orders/v2 and /docs/api/webhooks/v1/#verify-webhook-signature.
  */
@@ -79,7 +79,12 @@ public class PayPalAdapter implements PaymentRailAdapter, RailReporting {
 
     @Override
     public boolean canPayOut() {
-        return false;
+        return true;
+    }
+
+    @Override
+    public PayoutDestination payoutDestination() {
+        return PayoutDestination.EMAIL;
     }
 
     @Override
@@ -181,6 +186,96 @@ public class PayPalAdapter implements PaymentRailAdapter, RailReporting {
         };
     }
 
+    // ------------------------------------------------------------------ payouts
+
+    @Override
+    public PayoutResult payOut(String requestId, Money amount, String email, String note) {
+        Map<String, Object> body = Map.of(
+                "sender_batch_header", Map.of(
+                        "sender_batch_id", requestId,
+                        "email_subject", "You received money from " + config.brandName(),
+                        "email_message", note),
+                "items", List.of(Map.of(
+                        "recipient_type", "EMAIL",
+                        "receiver", email,
+                        "note", note,
+                        "sender_item_id", requestId,
+                        "amount", Map.of("value", value(amount), "currency", amount.currency()))));
+        JsonNode res;
+        try {
+            res = http.post().uri("/v1/payments/payouts")
+                    .header("Authorization", "Bearer " + token())
+                    // PayPal returns the first response for a repeated id, so a retry never pays twice.
+                    .header("PayPal-Request-Id", "payout-" + requestId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().is4xxClientError() && e.getStatusCode().value() != 401 && e.getStatusCode().value() != 429) {
+                // PayPal refused it outright: nothing was sent, so the customer can have the money back.
+                String reason = payoutRefusal(e);
+                log.warn("PayPal refused payout {}: {} {}", requestId, e.getStatusCode(), reason);
+                return new PayoutResult(PayoutStatus.FAILED, null, null, reason);
+            }
+            // Unknown outcome: keep the money held; the same request id finds out later.
+            throw unavailable("PayPal payout failed with " + e.getStatusCode());
+        } catch (RestClientException e) {
+            throw unavailable("PayPal payout failed: " + e.getMessage());
+        }
+        JsonNode header = res.path("batch_header");
+        return new PayoutResult(PayoutStatus.PENDING, header.path("payout_batch_id").asText(),
+                header.path("batch_status").asText(null), null);
+    }
+
+    @Override
+    public PayoutResult payoutStatus(String batchId) {
+        JsonNode res = call(() -> http.get().uri("/v1/payments/payouts/{id}", batchId)
+                .header("Authorization", "Bearer " + token())
+                .retrieve()
+                .body(JsonNode.class), "read payout");
+        JsonNode item = res.path("items").path(0);
+        String batchStatus = res.path("batch_header").path("batch_status").asText("");
+        if (item.isMissingNode()) {
+            return switch (batchStatus) {
+                case "DENIED", "CANCELED" -> new PayoutResult(PayoutStatus.FAILED, batchId, batchStatus,
+                        "PayPal " + batchStatus.toLowerCase() + " the payout");
+                default -> new PayoutResult(PayoutStatus.PENDING, batchId, batchStatus, null);
+            };
+        }
+        String status = item.path("transaction_status").asText("");
+        String error = item.path("errors").path("name").asText(null);
+        return switch (status) {
+            case "SUCCESS" -> new PayoutResult(PayoutStatus.COMPLETED, batchId, status, null);
+            case "FAILED", "RETURNED", "BLOCKED", "REFUNDED", "REVERSED", "DENIED" -> new PayoutResult(PayoutStatus.FAILED,
+                    batchId, status, payoutReason(status, error));
+            // UNCLAIMED: sent to an email with no PayPal account yet; PayPal returns it after 30 days if unclaimed.
+            default -> new PayoutResult(PayoutStatus.PENDING, batchId, status.isEmpty() ? batchStatus : status, null);
+        };
+    }
+
+    private String payoutRefusal(RestClientResponseException e) {
+        String issue = issue(e);
+        if (issue == null) return "Refused by PayPal";
+        return switch (issue) {
+            case "INSUFFICIENT_FUNDS" -> "PayPal payouts are paused (not enough funds in the bank's PayPal account)";
+            case "RECEIVER_UNREGISTERED", "RECEIVER_UNCONFIRMED" -> "That PayPal account cannot receive money";
+            case "AUTHORIZATION_ERROR", "NOT_AUTHORIZED" -> "PayPal payouts are not enabled for the bank yet";
+            default -> "Refused by PayPal (" + issue + ")";
+        };
+    }
+
+    private static String payoutReason(String status, String error) {
+        String base = switch (status) {
+            case "RETURNED" -> "Not claimed in time, returned by PayPal";
+            case "BLOCKED" -> "Blocked by PayPal";
+            case "REFUNDED", "REVERSED" -> "Reversed by PayPal";
+            case "DENIED" -> "Denied by PayPal";
+            default -> "PayPal could not pay it";
+        };
+        return error == null ? base : base + " (" + error + ")";
+    }
+
     // ------------------------------------------------------------------ webhooks
 
     @Override
@@ -224,8 +319,21 @@ public class PayPalAdapter implements PaymentRailAdapter, RailReporting {
                     orderIdOf(resource), resource.path("id").asText(), money(resource.path("amount"))));
             case "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.DECLINED" -> Optional.of(new RailEvent(eventId, type,
                     EventKind.PAYIN_FAILED, orderIdOf(resource), resource.path("id").asText(), money(resource.path("amount"))));
-            default -> Optional.empty();
+            default -> payoutEvent(eventId, type, resource);
         };
+    }
+
+    /** PAYMENT.PAYOUTS-ITEM.* and PAYMENT.PAYOUTSBATCH.*: the handler re-reads the payout, so only the batch id matters. */
+    private static Optional<RailEvent> payoutEvent(String eventId, String type, JsonNode resource) {
+        if (type.startsWith("PAYMENT.PAYOUTS-ITEM.")) {
+            return Optional.of(new RailEvent(eventId, type, EventKind.PAYOUT_UPDATED,
+                    resource.path("payout_batch_id").asText(null), null, null));
+        }
+        if (type.startsWith("PAYMENT.PAYOUTSBATCH.")) {
+            return Optional.of(new RailEvent(eventId, type, EventKind.PAYOUT_UPDATED,
+                    resource.path("batch_header").path("payout_batch_id").asText(null), null, null));
+        }
+        return Optional.empty();
     }
 
     private static String orderIdOf(JsonNode capture) {

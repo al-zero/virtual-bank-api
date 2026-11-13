@@ -35,6 +35,21 @@ public class PaymentRails {
         return a;
     }
 
+    /** A rail that can send money out, in this currency. */
+    public PaymentRailAdapter forPayOut(String code, String currency) {
+        PaymentRailAdapter a = get(code);
+        if (!a.canPayOut()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "RAIL_NO_PAYOUT",
+                    a.displayName() + " cannot be used to withdraw money");
+        }
+        if (!a.currencies().contains(currency)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "RAIL_CURRENCY",
+                    a.displayName() + " does not support " + currency,
+                    Map.of("supported", List.copyOf(a.currencies())));
+        }
+        return a;
+    }
+
     /** A rail that can take money in, in this currency. */
     public PaymentRailAdapter forPayIn(String code, String currency) {
         PaymentRailAdapter a = get(code);
