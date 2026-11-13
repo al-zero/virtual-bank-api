@@ -29,6 +29,9 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
                         .requestMatchers("/error", "/api/v1/auth/**", "/v3/api-docs/**", "/swagger-ui/**",
                                 "/swagger-ui.html", "/actuator/health").permitAll()
+                        // Payment providers: webhooks (signature-checked) and the browser redirect after approval.
+                        .requestMatchers("/api/v1/webhooks/**", "/api/v1/topups/return/**", "/api/v1/topups/cancel/**")
+                        .permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> {
                     res.setStatus(401);

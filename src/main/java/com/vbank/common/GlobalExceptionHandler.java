@@ -38,6 +38,23 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(new ErrorResponse("MALFORMED_REQUEST", "Request body is missing or malformed", Map.of()));
     }
 
+    /** Unknown URL or wrong method: a client mistake, not a server error. */
+    @ExceptionHandler({org.springframework.web.servlet.resource.NoResourceFoundException.class,
+            org.springframework.web.HttpRequestMethodNotSupportedException.class})
+    ResponseEntity<ErrorResponse> handleNotFound(Exception e) {
+        boolean method = e instanceof org.springframework.web.HttpRequestMethodNotSupportedException;
+        return ResponseEntity.status(method ? HttpStatus.METHOD_NOT_ALLOWED : HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse(method ? "METHOD_NOT_ALLOWED" : "NOT_FOUND",
+                        method ? "That method is not supported here" : "No such endpoint", Map.of()));
+    }
+
+    /** e.g. a non-JSON body sent to a JSON endpoint. */
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
+    ResponseEntity<ErrorResponse> handleMediaType(Exception e) {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(new ErrorResponse("UNSUPPORTED_MEDIA_TYPE", "Send the request as JSON", Map.of()));
+    }
+
     @ExceptionHandler(Exception.class)
     ResponseEntity<ErrorResponse> handleOther(Exception e) {
         log.error("Unhandled error", e);

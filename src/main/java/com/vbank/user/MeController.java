@@ -1,5 +1,6 @@
 package com.vbank.user;
 
+import com.vbank.ops.OperatorAccess;
 import com.vbank.audit.AuditEvent;
 import com.vbank.audit.AuditEventRepository;
 import com.vbank.common.ApiException;
@@ -18,13 +19,17 @@ public class MeController {
     private final UserRepository users;
     private final AuditEventRepository audit;
 
-    public MeController(UserRepository users, AuditEventRepository audit) {
+    private final OperatorAccess operators;
+
+    public MeController(UserRepository users, AuditEventRepository audit, OperatorAccess operators) {
         this.users = users;
         this.audit = audit;
+        this.operators = operators;
     }
 
     public record ProfileResponse(Long id, String fullName, String email, String mobile, UserStatus status,
-                                  String tier, boolean emailVerified, boolean mobileVerified, boolean pinSet) {}
+                                  String tier, boolean emailVerified, boolean mobileVerified, boolean pinSet,
+                                  boolean operator) {}
 
     public record SecurityEventResponse(String type, String ip, String details, Instant at) {}
 
@@ -33,7 +38,8 @@ public class MeController {
         User u = users.findById(userId)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Unknown user"));
         return new ProfileResponse(u.getId(), u.getFullName(), u.getEmail(), u.getMobile(), u.getStatus(),
-                u.getTier(), u.getEmailVerifiedAt() != null, u.getMobileVerifiedAt() != null, u.getPinHash() != null);
+                u.getTier(), u.getEmailVerifiedAt() != null, u.getMobileVerifiedAt() != null, u.getPinHash() != null,
+                operators.isOperator(u.getId()));
     }
 
     @GetMapping("/security-events")

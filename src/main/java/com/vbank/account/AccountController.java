@@ -6,6 +6,7 @@ import com.vbank.ledger.LedgerEntry;
 import com.vbank.ledger.LedgerEntryRepository;
 import com.vbank.ledger.LedgerTransaction;
 import com.vbank.ledger.LedgerTransactionRepository;
+import com.vbank.rail.PaymentRails;
 import com.vbank.transfer.TransferLimits;
 import com.vbank.user.User;
 import com.vbank.user.UserRepository;
@@ -37,16 +38,18 @@ public class AccountController {
     private final LedgerEntryRepository entries;
     private final LedgerTransactionRepository transactions;
     private final TransferLimits limits;
+    private final PaymentRails rails;
 
     public AccountController(AccountRepository accounts, AccountService accountService, UserRepository users,
                              LedgerEntryRepository entries, LedgerTransactionRepository transactions,
-                             TransferLimits limits) {
+                             TransferLimits limits, PaymentRails rails) {
         this.accounts = accounts;
         this.accountService = accountService;
         this.users = users;
         this.entries = entries;
         this.transactions = transactions;
         this.limits = limits;
+        this.rails = rails;
     }
 
     public record AccountResponse(String accountNumber, String currency, AccountStatus status, BigDecimal balance) {}
@@ -135,7 +138,8 @@ public class AccountController {
             LedgerTransaction t = txById.get(e.getTransactionId());
             boolean outgoing = e.getAmount().signum() < 0;
             Account other = otherById.get(outgoing ? t.getDestinationAccountId() : t.getSourceAccountId());
-            String name = other.getKind() == AccountKind.SYSTEM ? "Virtual Bank"
+            String name = other.getKind() == AccountKind.SYSTEM
+                    ? rails.displayName(other.getSystemCode()).orElse("Virtual Bank")
                     : Names.mask(ownerById.get(other.getUserId()).getFullName());
             String otherNumber = other.getKind() == AccountKind.SYSTEM ? null : Names.maskAccount(other.getAccountNumber());
             return new TransactionItem(t.getReference(), t.getType().name(), outgoing ? "DEBIT" : "CREDIT",

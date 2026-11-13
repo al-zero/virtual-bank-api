@@ -1,8 +1,8 @@
-# Virtual Bank API (phases 1 and 3)
+# Virtual Bank API (phases 1, 3 and 4)
 
 Spring Boot 3.3 / Java 21 / SQL Server. Phase 1 covers register, activation, login with lockout,
 refresh, logout, forgot and reset password, and the virtual account created at registration.
-No payment providers yet.
+Phase 3 adds the double-entry ledger and transfers; phase 4 adds top-ups through payment rails (PayPal first).
 
 ## Run it
 
@@ -93,6 +93,44 @@ The Postman collection `postman/Virtual Bank API.postman_collection.json` covers
 To try transfers locally, start with `DEV_TOOLS_ENABLED=true mvn spring-boot:run`, set a PIN, fund an account
 through `/dev/fund`, then send. When querying the database with `sqlcmd`, pass `-I`: the filtered unique indexes
 on `accounts` need `QUOTED_IDENTIFIER ON` for any insert or update.
+
+## Top-ups through payment rails (phase 4)
+
+Money from outside always lands in the virtual account first; rails never pay each other directly.
+
+- `PaymentRailAdapter` is the only thing that talks to a provider. Each rail declares `canPayIn`, `canPayOut`
+  and its currencies; `GET /api/v1/rails` lists the rails switched on, so clients offer only working ones.
+- A top-up is a `rail_transfers` row: CREATED when the provider order exists, COMPLETED only once the provider
+  captured the money **and** the ledger posted it (`PAYIN`, from the rail's system account, e.g. `PAYPAL`).
+  FAILED and CANCELLED move nothing. A capture for a different amount than requested is never credited.
+- Flow: `POST /topups` (optional `Idempotency-Key`) returns `approvalUrl` → the user approves at the provider
+  → the provider redirects to `/topups/return/{rail}`, which captures and shows a small "Money added" page →
+  the app reads `GET /topups/{id}` (or calls `POST /topups/{id}/capture`).
+- Webhooks: `POST /api/v1/webhooks/{rail}`. The signature is checked with the provider before anything happens;
+  each event id is stored once in `provider_events`, so redeliveries do nothing. A completed-capture webhook
+  finishes a top-up even if the user never came back to the app. Return page, app and webhook can race safely:
+  whichever arrives first credits, the rest see COMPLETED.
+- Provider calls never run inside a database transaction.
+- `MOCK` rail (only with `DEV_TOOLS_ENABLED=true`): a simulated provider; opening its approval URL completes
+  the top-up. Lets the whole flow run locally without keys. It is labelled `simulated` in `/rails`.
+
+### PayPal sandbox setup (T34)
+
+1. Sign in at developer.paypal.com → Apps & Credentials → **Sandbox** → Create App (type Merchant).
+   Copy the Client ID and Secret.
+2. Under Testing Tools → Sandbox Accounts there is a personal (buyer) test account; use it to approve payments.
+3. Webhooks need a public HTTPS URL. Expose the API (e.g. `ngrok http 8080`), set `PUBLIC_BASE_URL` to it, and
+   on the same app add a webhook to `<PUBLIC_BASE_URL>/api/v1/webhooks/paypal` with the events
+   `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`. Copy its Webhook ID.
+4. Start the API with:
+   ```bash
+   PAYPAL_ENABLED=true PAYPAL_CLIENT_ID=... PAYPAL_CLIENT_SECRET=... PAYPAL_WEBHOOK_ID=... \
+   PUBLIC_BASE_URL=https://<your-tunnel> mvn spring-boot:run
+   ```
+   Without the tunnel, top-ups still work through the return page; only webhooks need it.
+
+PayPal does not support ZWG, so PayPal top-ups are USD only (`app.rails.paypal.currencies`). Top-ups are capped
+at the currency's per-transfer limit. Payouts (money out) come next.
 
 ## Known limits (deliberate for phase 1)
 

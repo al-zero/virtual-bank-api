@@ -14,4 +14,8 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, Long> 
 
     @Query("select coalesce(sum(e.amount), 0) from LedgerEntry e where e.accountId = :accountId")
     BigDecimal sumForAccount(Long accountId);
+
+    /** The account's balance as it stood at {@code until}, e.g. to compare with a provider report of that moment. */
+    @Query("select coalesce(sum(e.amount), 0) from LedgerEntry e where e.accountId = :accountId and e.createdAt <= :until")
+    BigDecimal sumForAccountUntil(Long accountId, java.time.Instant until);
 }

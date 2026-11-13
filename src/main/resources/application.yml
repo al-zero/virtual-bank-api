@@ -63,8 +63,32 @@ app:
     max-attempts: 3
     lock-minutes: 30
   dev-tools:
-    # Enables POST /api/v1/dev/fund to credit test money. Never turn on outside local development.
+    # Enables POST /api/v1/dev/fund and the MOCK payment rail (simulated top-ups). Never turn on outside
+    # local development.
     enabled: ${DEV_TOOLS_ENABLED:false}
+  operators:
+    # Sign-in emails allowed to see operator views (the bank's own PayPal balance and transactions),
+    # comma-separated in OPERATOR_EMAILS.
+    emails: ${OPERATOR_EMAILS:}
+  clients:
+    # After paying, the browser comes back to the API, which forwards the user to the app that started the top-up.
+    web-url: ${WEB_BASE_URL:http://localhost:4200}
+    # The phone's browser must reach the API: 10.0.2.2 is the host machine from the Android emulator.
+    # On a real phone use the computer's LAN address or a tunnel.
+    mobile-api-base-url: ${MOBILE_API_BASE_URL:http://10.0.2.2:8080}
+    mobile-deep-link: vbank://app/topup/
+  rails:
+    paypal:
+      # Sandbox app from developer.paypal.com > Apps & Credentials > Sandbox. Keys come from
+      # PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET (or put them here locally; never commit them).
+      enabled: ${PAYPAL_ENABLED:false}
+      base-url: https://api-m.sandbox.paypal.com
+      client-id: ${PAYPAL_CLIENT_ID:}
+      client-secret: ${PAYPAL_CLIENT_SECRET:}
+      # From the webhook you register on the same app; needed to verify webhook signatures.
+      webhook-id: ${PAYPAL_WEBHOOK_ID:}
+      currencies: USD
+      brand-name: Virtual Bank
 
 #spring:
 #  application:
