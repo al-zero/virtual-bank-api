@@ -20,6 +20,15 @@ spring:
         order_updates: true
   flyway:
     enabled: true
+  # T38: used only with KAFKA_ENABLED=true (docker compose up starts a broker on localhost:9092).
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
 
 server:
   port: 8080
@@ -31,6 +40,12 @@ management:
         include: health
 
 app:
+  kafka:
+    # Off: events wait in outbox_events. On: OutboxRelay sends them to Kafka (topic = event type) and the
+    # consumers run (debit/credit notifications). Turning it on later sends everything that waited, in order.
+    enabled: ${KAFKA_ENABLED:false}
+    relay-interval-ms: 1000
+    topics: user.registered,user.activated,password.reset.requested,security.event,transfer.completed,payin.completed,payout.completed,payout.failed
   public-base-url: ${PUBLIC_BASE_URL:http://localhost:8080}
   jwt:
     # Must be at least 32 characters. Override with JWT_SECRET outside local development.

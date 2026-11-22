@@ -8,5 +8,10 @@ services:
       - "1433:1433"
     volumes:
       - sqldata:/var/opt/mssql
+  # T38: single-node Kafka (KRaft, no ZooKeeper) on localhost:9092. Start the API with KAFKA_ENABLED=true.
+  kafka:
+    image: apache/kafka:3.8.1
+    ports:
+      - "9092:9092"
 volumes:
   sqldata:

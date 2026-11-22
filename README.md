@@ -1,4 +1,4 @@
-# Virtual Bank API (phases 1, 3 and 4)
+# Virtual Bank API (phases 1, 3, 4 and the start of 5)
 
 Spring Boot 3.3 / Java 21 / SQL Server. Phase 1 covers register, activation, login with lockout,
 refresh, logout, forgot and reset password, and the virtual account created at registration.
@@ -70,7 +70,7 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
 - Account becomes ACTIVE only after both email and mobile are verified.
 - Tokens, refresh tokens and SMS codes are stored hashed. Passwords use BCrypt (cost 12).
 - Events (`user.registered`, `user.activated`, `password.reset.requested`, `security.event`) go to the
-  `outbox_events` table through `EventPublisher`. Kafka comes in phase 4.
+  `outbox_events` table through `EventPublisher`, in the same transaction as the change. See Kafka below.
 
 ## Ledger and transfers (phase 3)
 
@@ -174,6 +174,25 @@ Setup (developers.ecocash.co.zw, free sandbox):
 
 PayPal does not support ZWG, so PayPal top-ups are USD only (`app.rails.paypal.currencies`). Top-ups are capped
 at the currency's per-transfer limit.
+
+## Kafka (T38)
+
+`docker compose up -d` also starts a single-node Kafka on `localhost:9092`. Start the API with `KAFKA_ENABLED=true`.
+Without it nothing changes: events simply wait in `outbox_events`, and are sent in order once it is switched on.
+
+- **Relay** (`OutboxRelay`): every second, unpublished rows go to Kafka oldest first. The topic is the event type,
+  the key the aggregate id (one user's or transfer's events stay in order), and headers carry `event-id` (the row
+  id) and `event-type`. A row is marked `published_at` only after the broker acknowledges it; a failed send stops
+  the pass, so a later event never overtakes an earlier one. Delivery is at least once.
+- **Consumer** (`TransactionNotificationConsumer`, group `transaction-notifications`): debit and credit emails for
+  `transfer.completed`, `payin.completed`, `payout.completed` and `payout.failed`. It records each event id in
+  `processed_events` in the same transaction, so a redelivery is skipped.
+- **Failures**: retried with backoff (1, 2, 4, 8 s), then sent to `<topic>.DLT` so the partition moves on. A bad
+  payload or missing `event-id` goes to the DLT at once. Topics and DLTs are created on start (`app.kafka.topics`).
+- Kafka never moves money: by the time an event exists, the ledger has committed it.
+- One relay per database; with several API instances, enable it on one (or add row locking).
+
+Inspect a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic transfer.completed --from-beginning --property print.headers=true`
 
 ## Known limits (deliberate for phase 1)
 
