@@ -82,9 +82,34 @@ app:
     simulated-payout:
       enabled: ${SIMULATED_PAYOUTS_ENABLED:true}
       currencies: USD,ZWG
+    # EcoCash (developers.ecocash.co.zw > Sandbox). Top-ups use the Online Payments credentials; withdrawals
+    # (Merchant to Subscriber) also need the service API client id/secret and channel user. Credentials come from
+    # the ECOCASH_* variables or ./config/application.yml (gitignored); never commit them.
+    ecocash:
+      enabled: ${ECOCASH_ENABLED:false}
+      payments-url: ${ECOCASH_PAYMENTS_URL:https://developers.ecocash.co.zw/sandbox/payment/v1}
+      payments-username: ${ECOCASH_PAYMENTS_USERNAME:}
+      payments-password: ${ECOCASH_PAYMENTS_PASSWORD:}
+      merchant-code: ${ECOCASH_MERCHANT_CODE:}
+      # Sandbox outcome switch: 0000 succeeds, 1111 insufficient funds, 2222 wrong PIN, 9999 over limit.
+      merchant-pin: ${ECOCASH_MERCHANT_PIN:0000}
+      merchant-number: ${ECOCASH_MERCHANT_NUMBER:}
+      merchant-name: ${ECOCASH_MERCHANT_NAME:Virtual Bank}
+      super-merchant-name: ${ECOCASH_SUPER_MERCHANT_NAME:ECOCASH}
+      terminal-id: ${ECOCASH_TERMINAL_ID:VBANK01}
+      location: ${ECOCASH_LOCATION:Harare}
+      service-url: ${ECOCASH_SERVICE_URL:https://developers.ecocash.co.zw/api/serviceRequest}
+      client-id: ${ECOCASH_CLIENT_ID:}
+      client-secret: ${ECOCASH_CLIENT_SECRET:}
+      api-username: ${ECOCASH_API_USERNAME:}
+      # The encrypted form of the channel user's password (the API Console generates it).
+      api-password-encrypted: ${ECOCASH_API_PASSWORD_ENCRYPTED:}
+      channel-code: ${ECOCASH_CHANNEL_CODE:800004}
+      wallet-id: ${ECOCASH_WALLET_ID:12}
+      currencies: USD,ZWG
     paypal:
       # Sandbox app from developer.paypal.com > Apps & Credentials > Sandbox. Keys come from
-      # PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET (or put them here locally; never commit them).
+      # PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET or ./config/application.yml (gitignored); never commit them.
       enabled: ${PAYPAL_ENABLED:false}
       base-url: https://api-m.sandbox.paypal.com
       client-id: ${PAYPAL_CLIENT_ID:}

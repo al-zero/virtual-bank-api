@@ -43,6 +43,25 @@ public interface PaymentRailAdapter {
     /** Takes the money for an approved pay-in. Safe to call again for one that is already captured. */
     CaptureResult capturePayIn(String providerReference, Money expected);
 
+    /** How the customer approves a pay-in: on the provider's web page, or on their phone (USSD/PIN prompt). */
+    default PayInMethod payInMethod() {
+        return PayInMethod.REDIRECT;
+    }
+
+    /**
+     * Starts a pay-in for a PHONE rail: {@code payer} is the customer's mobile number (263XXXXXXXXX). There is no
+     * approval page, so {@link PayInSession#approvalUrl()} is null and the result is read with
+     * {@link #capturePayIn(String, Money, String)}. REDIRECT rails ignore {@code payer}.
+     */
+    default PayInSession startPayIn(String requestId, Money amount, String returnUrl, String cancelUrl, String payer) {
+        return startPayIn(requestId, amount, returnUrl, cancelUrl);
+    }
+
+    /** As {@link #capturePayIn(String, Money)}, for rails that need the payer to look a payment up. */
+    default CaptureResult capturePayIn(String providerReference, Money expected, String payer) {
+        return capturePayIn(providerReference, expected);
+    }
+
     /** What a payout needs from the user, so clients can ask for it: EMAIL (a PayPal email) or TEXT. */
     default PayoutDestination payoutDestination() {
         return PayoutDestination.TEXT;
@@ -61,6 +80,11 @@ public interface PaymentRailAdapter {
         throw new UnsupportedOperationException(code() + " cannot pay out");
     }
 
+    /** As {@link #payoutStatus(String)}, for rails that need the payout's details to look it up. */
+    default PayoutResult payoutStatus(String providerReference, Money amount, String destination) {
+        return payoutStatus(providerReference);
+    }
+
     /**
      * Checks that a webhook really came from the provider and turns it into a {@link RailEvent}.
      * Returns empty for event types this bank does not act on.
@@ -73,7 +97,10 @@ public interface PaymentRailAdapter {
 
     record PayInSession(String providerReference, String approvalUrl) {}
 
-    enum PayoutDestination { EMAIL, TEXT }
+    /** EMAIL: a PayPal-style email. PHONE: a mobile wallet number. TEXT: anything (simulated payouts). */
+    enum PayoutDestination { EMAIL, PHONE, TEXT }
+
+    enum PayInMethod { REDIRECT, PHONE }
 
     /** COMPLETED: the money left. FAILED: it did not and never will (refund the customer). PENDING: not decided yet. */
     enum PayoutStatus { COMPLETED, PENDING, FAILED }

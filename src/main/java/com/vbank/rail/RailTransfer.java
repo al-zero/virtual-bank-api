@@ -58,6 +58,14 @@ public class RailTransfer {
     /** Withdrawals: the second posting, PAYOUT_SENT or PAYOUT_RETURNED. */
     private Long settleTransactionId;
 
+    /** Moves: a top-up that is sent on to another rail once it arrives (see V5__moves.sql). */
+    private String onwardRail;
+    private String onwardDestination;
+    /** The onward withdrawal, once started. */
+    private Long onwardTransferId;
+    /** Why the onward leg did not start; the money then stays in the account. */
+    private String onwardNote;
+
     /** Lets the webhook and the user's own capture race safely: the loser retries and sees COMPLETED. */
     @Version
     private long version;

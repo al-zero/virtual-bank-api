@@ -120,42 +120,12 @@ public class WithdrawalService {
         PaymentRailAdapter rail = rails.forPayOut(r.rail(), account.getCurrency());
         String destination = destination(rail, r.destination());
         BigDecimal amount = r.amount().setScale(2, RoundingMode.UNNECESSARY);
-        TransferLimits.Usage usage = limits.usage(account.getId(), account.getCurrency());
-        if (amount.compareTo(usage.perTransferMax()) > 0) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_PER_TRANSFER",
-                    "The most you can withdraw at once is " + usage.perTransferMax().toPlainString() + " " + account.getCurrency(),
-                    Map.of("perTransferMax", usage.perTransferMax()));
-        }
-        if (usage.usedToday().add(amount).compareTo(usage.dailyMax()) > 0) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_DAILY",
-                    "This would take you over today's limit of " + usage.dailyMax().toPlainString() + " " + account.getCurrency(),
-                    Map.of("dailyMax", usage.dailyMax(), "remainingToday", usage.remainingToday()));
-        }
+        checkLimits(account, amount);
 
         RailTransfer held;
         try {
-            held = retrying(() -> tx.execute(s -> {
-                Instant now = clock.instant();
-                Account from = accounts.findById(account.getId()).orElseThrow();
-                Account hold = accountService.systemAccount(HOLD, from.getCurrency());
-                LedgerTransaction posted = ledger.post(new Posting(TransactionType.PAYOUT, from, hold, amount,
-                        "Withdrawal to " + rail.displayName(), userId, null));
-                RailTransfer t = new RailTransfer();
-                t.setPublicId(UUID.randomUUID().toString());
-                t.setUserId(userId);
-                t.setAccountId(from.getId());
-                t.setRail(rail.code());
-                t.setDirection(RailDirection.OUT);
-                t.setAmount(amount);
-                t.setCurrency(from.getCurrency());
-                t.setStatus(RailTransferStatus.CREATED);
-                t.setIdempotencyKey(idempotencyKey);
-                t.setDestination(destination);
-                t.setLedgerTransactionId(posted.getId());
-                t.setCreatedAt(now);
-                t.setUpdatedAt(now);
-                return transfers.saveAndFlush(t);
-            }));
+            held = hold(userId, account.getId(), rail, amount, destination, idempotencyKey,
+                    "Withdrawal to " + rail.displayName(), null);
         } catch (DataIntegrityViolationException e) {
             // Two requests with the same Idempotency-Key raced; the other one holds the money.
             RailTransfer other = idempotencyKey == null ? null
@@ -167,6 +137,96 @@ public class WithdrawalService {
         }
         audit.record(userId, "WITHDRAWAL_STARTED", held.getPublicId());
         return view(send(held));
+    }
+
+    private void checkLimits(Account account, BigDecimal amount) {
+        TransferLimits.Usage usage = limits.usage(account.getId(), account.getCurrency());
+        if (amount.compareTo(usage.perTransferMax()) > 0) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_PER_TRANSFER",
+                    "The most you can withdraw at once is " + usage.perTransferMax().toPlainString() + " " + account.getCurrency(),
+                    Map.of("perTransferMax", usage.perTransferMax()));
+        }
+        if (usage.usedToday().add(amount).compareTo(usage.dailyMax()) > 0) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_DAILY",
+                    "This would take you over today's limit of " + usage.dailyMax().toPlainString() + " " + account.getCurrency(),
+                    Map.of("dailyMax", usage.dailyMax(), "remainingToday", usage.remainingToday()));
+        }
+    }
+
+    /**
+     * Moves the money from the customer to PAYOUT_HOLD and creates the CREATED row, in one transaction. For a
+     * move's onward leg, {@code topUpId} is the top-up it continues, which is linked to it in the same transaction.
+     */
+    private RailTransfer hold(Long userId, Long accountId, PaymentRailAdapter rail, BigDecimal amount, String destination,
+                              String idempotencyKey, String description, Long topUpId) {
+        return retrying(() -> tx.execute(s -> {
+            Instant now = clock.instant();
+            Account from = accounts.findById(accountId).orElseThrow();
+            Account hold = accountService.systemAccount(HOLD, from.getCurrency());
+            LedgerTransaction posted = ledger.post(new Posting(TransactionType.PAYOUT, from, hold, amount,
+                    description, userId, null));
+            RailTransfer t = new RailTransfer();
+            t.setPublicId(UUID.randomUUID().toString());
+            t.setUserId(userId);
+            t.setAccountId(from.getId());
+            t.setRail(rail.code());
+            t.setDirection(RailDirection.OUT);
+            t.setAmount(amount);
+            t.setCurrency(from.getCurrency());
+            t.setStatus(RailTransferStatus.CREATED);
+            t.setIdempotencyKey(idempotencyKey);
+            t.setDestination(destination);
+            t.setLedgerTransactionId(posted.getId());
+            t.setCreatedAt(now);
+            t.setUpdatedAt(now);
+            RailTransfer saved = transfers.saveAndFlush(t);
+            if (topUpId != null) {
+                RailTransfer topUp = transfers.findById(topUpId).orElseThrow();
+                topUp.setOnwardTransferId(saved.getId());
+                topUp.setUpdatedAt(now);
+                transfers.save(topUp);
+            }
+            return saved;
+        }));
+    }
+
+    // ------------------------------------------------------------------ moves (onward legs)
+
+    /**
+     * Checks a move's onward leg before any money moves: the rail can pay out this currency, the destination is
+     * valid, and the amount is within the withdrawal limits. Returns the destination in the rail's format.
+     */
+    public String checkOnward(Account account, String railCode, String destination, BigDecimal amount) {
+        PaymentRailAdapter rail = rails.forPayOut(railCode, account.getCurrency());
+        String d = destination(rail, destination);
+        checkLimits(account, amount.setScale(2, RoundingMode.UNNECESSARY));
+        return d;
+    }
+
+    /**
+     * Starts the onward leg of a move whose money has just arrived. The customer confirmed with their PIN when
+     * the move started. Keyed by the top-up, so however many paths report the arrival, it starts once.
+     * Throws an ApiException when it cannot start (limits, balance, rail off); the money then stays put.
+     */
+    RailTransfer startOnward(RailTransfer topUp) {
+        PaymentRailAdapter rail = rails.forPayOut(topUp.getOnwardRail(), topUp.getCurrency());
+        Account account = accounts.findById(topUp.getAccountId()).orElseThrow();
+        BigDecimal amount = topUp.getAmount().setScale(2, RoundingMode.HALF_UP);
+        String key = "move-" + topUp.getPublicId();
+        Optional<RailTransfer> existing = transfers.findByUserIdAndIdempotencyKey(topUp.getUserId(), key);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        checkLimits(account, amount);
+        RailTransfer held;
+        try {
+            held = hold(topUp.getUserId(), account.getId(), rail, amount, topUp.getOnwardDestination(), key,
+                    "Sent on to " + rail.displayName(), topUp.getId());
+        } catch (DataIntegrityViolationException e) {
+            return transfers.findByUserIdAndIdempotencyKey(topUp.getUserId(), key).orElseThrow(() -> e);
+        }
+        audit.record(topUp.getUserId(), "MOVE_ONWARD_STARTED", held.getPublicId());
+        return send(held);
     }
 
     private RailTransfer replay(RailTransfer t, StartWithdrawal r) {
@@ -205,7 +265,8 @@ public class WithdrawalService {
         }
         PaymentRailAdapter rail = rails.get(t.getRail());
         try {
-            return record(t.getId(), rail.payoutStatus(t.getProviderReference()));
+            return record(t.getId(), rail.payoutStatus(t.getProviderReference(),
+                    new Money(t.getAmount(), t.getCurrency()), t.getDestination()));
         } catch (ApiException e) {
             log.info("Could not refresh payout {}: {}", t.getPublicId(), e.getMessage());
             return transfers.findById(t.getId()).orElseThrow();
@@ -341,6 +402,10 @@ public class WithdrawalService {
                         "Enter the email address of the " + rail.displayName() + " account");
             }
             return d.toLowerCase();
+        }
+        if (rail.payoutDestination() == com.vbank.rail.PaymentRailAdapter.PayoutDestination.PHONE) {
+            return com.vbank.common.Msisdn.normalize(d).orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
+                    "INVALID_DESTINATION", "Enter the " + rail.displayName() + " number, e.g. 0771234567"));
         }
         if (d.isEmpty() || d.length() > 200) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DESTINATION", "Say where the money should go");

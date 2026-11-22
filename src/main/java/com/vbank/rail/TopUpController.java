@@ -46,23 +46,28 @@ public class TopUpController {
         this.props = props;
     }
 
-    /** {@code payoutDestination}: what a withdrawal asks for, EMAIL (PayPal) or TEXT. */
+    /**
+     * {@code payInMethod}: REDIRECT (approve on the provider's page) or PHONE (approve with a PIN on the phone; the
+     * top-up needs {@code payer}). {@code payoutDestination}: what a withdrawal asks for, EMAIL, PHONE or TEXT.
+     */
     public record RailInfo(String code, String name, boolean canPayIn, boolean canPayOut, Set<String> currencies,
-                           boolean simulated, String payoutDestination) {}
+                           boolean simulated, String payoutDestination, String payInMethod) {}
 
     /** {@code client} is WEB or MOBILE: after paying, the user is sent back to that app. */
     public record StartRequest(
             @NotBlank @Pattern(regexp = "^\\d{10}$", message = "must be 10 digits") String accountNumber,
             @NotNull @DecimalMin("1.00") @Digits(integer = 15, fraction = 2) BigDecimal amount,
             @NotBlank String rail,
-            @Pattern(regexp = "(?i)^(web|mobile)$", message = "must be WEB or MOBILE") String client) {}
+            @Pattern(regexp = "(?i)^(web|mobile)$", message = "must be WEB or MOBILE") String client,
+            @jakarta.validation.constraints.Size(max = 20) String payer) {}
 
     /** Rails this server can use right now, so clients only offer working ones. */
     @GetMapping("/rails")
     public List<RailInfo> rails() {
         return rails.all().stream()
                 .map(r -> new RailInfo(r.code(), r.displayName(), r.canPayIn(), r.canPayOut(), r.currencies(), r.simulated(),
-                        r.canPayOut() ? r.payoutDestination().name() : null))
+                        r.canPayOut() ? r.payoutDestination().name() : null,
+                        r.canPayIn() ? r.payInMethod().name() : null))
                 .sorted((a, b) -> Boolean.compare(a.simulated(), b.simulated()))
                 .toList();
     }
@@ -75,8 +80,8 @@ public class TopUpController {
         if (idempotencyKey != null && (idempotencyKey.isBlank() || idempotencyKey.length() > 64)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY", "Idempotency-Key must be 1 to 64 characters");
         }
-        return topUps.start(userId, new StartTopUp(r.accountNumber(), r.amount(), r.rail(), TopUpClient.parse(r.client())),
-                idempotencyKey);
+        return topUps.start(userId, new StartTopUp(r.accountNumber(), r.amount(), r.rail(), TopUpClient.parse(r.client()),
+                r.payer()), idempotencyKey);
     }
 
     @GetMapping("/topups")
@@ -135,14 +140,17 @@ public class TopUpController {
 
     /** Back to the app that started the top-up, which then shows the result. Null when there is none. */
     private ResponseEntity<String> forward(TopUpClient client, TopUpView v) {
+        boolean move = v.onwardRail() != null; // a move goes back to the move screen, not Add money
         if (client == TopUpClient.WEB) {
-            URI target = URI.create(props.clients().webUrl() + "/add-money?topup=" + v.id());
+            URI target = URI.create(props.clients().webUrl() + (move ? "/move?move=" : "/add-money?topup=") + v.id());
             return ResponseEntity.status(HttpStatus.FOUND).location(target).build();
         }
         if (client == TopUpClient.MOBILE) {
             // Browsers only open an app link from a page, so this page opens it and offers a button as a fallback.
-            String link = props.clients().mobileDeepLink() + v.id();
-            String title = v.status() == RailTransferStatus.COMPLETED ? "Money added" : "Back to Virtual Bank";
+            // The configured link ends in ".../topup/"; a move opens ".../move/" instead.
+            String base = props.clients().mobileDeepLink();
+            String link = (move ? base.replaceFirst("topup/?$", "move/") : base) + v.id();
+            String title = v.status() == RailTransferStatus.COMPLETED && !move ? "Money added" : "Back to Virtual Bank";
             return ResponseEntity.ok(appPage(title, link));
         }
         return null;

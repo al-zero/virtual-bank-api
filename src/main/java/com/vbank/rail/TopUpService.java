@@ -93,12 +93,24 @@ public class TopUpService {
         this.withdrawals = withdrawals;
     }
 
-    /** {@code client} (may be null) decides where the provider sends the user back to. */
-    public record StartTopUp(String accountNumber, BigDecimal amount, String rail, TopUpClient client) {}
+    /**
+     * {@code client} (may be null) decides where the provider sends the user back to. {@code payer} is the
+     * customer's mobile number, needed by PHONE rails such as EcoCash (ignored by the others).
+     */
+    public record StartTopUp(String accountNumber, BigDecimal amount, String rail, TopUpClient client, String payer,
+                             String onwardRail, String onwardDestination) {
+        public StartTopUp(String accountNumber, BigDecimal amount, String rail, TopUpClient client) {
+            this(accountNumber, amount, rail, client, null);
+        }
+
+        public StartTopUp(String accountNumber, BigDecimal amount, String rail, TopUpClient client, String payer) {
+            this(accountNumber, amount, rail, client, payer, null, null);
+        }
+    }
 
     public record TopUpView(String id, String rail, String railName, boolean simulated, RailTransferStatus status,
                             BigDecimal amount, String currency, String accountNumber, String approvalUrl,
-                            String reference, String failureReason, Instant createdAt) {}
+                            String reference, String failureReason, Instant createdAt, String onwardRail) {}
 
     // ------------------------------------------------------------------ start
 
@@ -123,6 +135,12 @@ public class TopUpService {
                     "The most you can add at once is " + max.toPlainString() + " " + account.getCurrency(),
                     Map.of("max", max));
         }
+        String payer = null;
+        if (rail.payInMethod() == PaymentRailAdapter.PayInMethod.PHONE) {
+            payer = com.vbank.common.Msisdn.normalize(r.payer()).orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
+                    "INVALID_PAYER", "Enter the " + rail.displayName() + " number to pay from, e.g. 0771234567"));
+        }
+        String payerNumber = payer;
 
         RailTransfer created;
         try {
@@ -138,6 +156,9 @@ public class TopUpService {
                 t.setCurrency(account.getCurrency());
                 t.setStatus(RailTransferStatus.CREATED);
                 t.setIdempotencyKey(idempotencyKey);
+                t.setDestination(payerNumber); // for a pay-in: the number paying
+                t.setOnwardRail(r.onwardRail() == null ? null : r.onwardRail().toUpperCase());
+                t.setOnwardDestination(r.onwardDestination());
                 t.setCreatedAt(now);
                 t.setUpdatedAt(now);
                 return transfers.saveAndFlush(t);
@@ -159,7 +180,7 @@ public class TopUpService {
         PayInSession session;
         try {
             session = rail.startPayIn(created.getPublicId(), new Money(amount, account.getCurrency()),
-                    base + "/return/" + suffix, base + "/cancel/" + suffix);
+                    base + "/return/" + suffix, base + "/cancel/" + suffix, payerNumber);
         } catch (RuntimeException e) {
             markFailed(created.getId(), "Could not start with " + rail.displayName());
             throw e;
@@ -172,6 +193,11 @@ public class TopUpService {
             return transfers.save(t);
         });
         audit.record(userId, "TOPUP_STARTED", saved.getPublicId());
+        // Phone rails have no approval page: the customer approves on their phone, so check straight away
+        // (the sandbox answers at once; for real payments this is usually still pending).
+        if (saved.getApprovalUrl() == null) {
+            return view(captureAndComplete(saved));
+        }
         return view(saved);
     }
 
@@ -225,12 +251,13 @@ public class TopUpService {
     /** Captures with the provider (outside any DB transaction), then records the outcome. */
     RailTransfer captureAndComplete(RailTransfer t) {
         if (t.getStatus().isFinal() || t.getProviderReference() == null) {
-            return t;
+            return continueMove(t);
         }
         PaymentRailAdapter rail = rails.get(t.getRail());
-        CaptureResult result = rail.capturePayIn(t.getProviderReference(), new Money(t.getAmount(), t.getCurrency()));
+        CaptureResult result = rail.capturePayIn(t.getProviderReference(), new Money(t.getAmount(), t.getCurrency()),
+                t.getDestination());
         return switch (result.status()) {
-            case COMPLETED -> complete(t.getId(), result.captureId(), result.captured());
+            case COMPLETED -> continueMove(complete(t.getId(), result.captureId(), result.captured()));
             case FAILED -> markFailed(t.getId(), result.failureReason());
             case PENDING -> transfers.findById(t.getId()).orElseThrow();
         };
@@ -285,6 +312,51 @@ public class TopUpService {
             events.publish("payin.completed", posted.getReference(), payload);
             return t;
         }));
+    }
+
+    // ------------------------------------------------------------------ moves
+
+    /**
+     * When a move's money has arrived, sends it on to the destination rail (outside any transaction). If that
+     * cannot start, the note says why and the money stays in the account. Safe to call any number of times.
+     */
+    RailTransfer continueMove(RailTransfer t) {
+        if (t.getStatus() != RailTransferStatus.COMPLETED || t.getOnwardRail() == null
+                || t.getOnwardTransferId() != null || t.getOnwardNote() != null) {
+            return t;
+        }
+        try {
+            withdrawals.startOnward(t);
+        } catch (ApiException e) {
+            log.info("Move {} kept in the account: {}", t.getPublicId(), e.getMessage());
+            retrying(() -> tx.execute(s -> {
+                RailTransfer fresh = transfers.findById(t.getId()).orElseThrow();
+                if (fresh.getOnwardTransferId() == null && fresh.getOnwardNote() == null) {
+                    fresh.setOnwardNote(truncate(e.getMessage(), 200));
+                    fresh.setUpdatedAt(clock.instant());
+                    transfers.save(fresh);
+                }
+                return fresh;
+            }));
+        } catch (RuntimeException e) {
+            // Something unexpected: the sweep tries again.
+            log.warn("Move {} could not continue yet: {}", t.getPublicId(), e.toString());
+        }
+        return transfers.findById(t.getId()).orElseThrow();
+    }
+
+    /** Moves whose money arrived while the onward leg could not start (e.g. a crash in between). */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "${app.rails.payout-sweep-ms:60000}",
+            initialDelay = 40000)
+    public void sweepMoves() {
+        Instant cutoff = clock.instant().minusSeconds(20);
+        for (RailTransfer t : transfers
+                .findTop20ByStatusAndOnwardRailIsNotNullAndOnwardTransferIdIsNullAndOnwardNoteIsNullOrderByIdAsc(
+                        RailTransferStatus.COMPLETED)) {
+            if (t.getUpdatedAt().isBefore(cutoff)) {
+                continueMove(t);
+            }
+        }
     }
 
     RailTransfer markFailed(Long railTransferId, String reason) {
@@ -346,7 +418,7 @@ public class TopUpService {
             RailTransfer t = target.get();
             switch (e.kind()) {
                 case PAYIN_APPROVED -> captureAndComplete(t);
-                case PAYIN_COMPLETED -> complete(t.getId(), e.captureId(), e.amount());
+                case PAYIN_COMPLETED -> continueMove(complete(t.getId(), e.captureId(), e.amount()));
                 case PAYIN_FAILED -> markFailed(t.getId(), "Payment " + e.eventType().toLowerCase());
                 case PAYOUT_UPDATED -> withdrawals.onProviderUpdate(t);
             }
@@ -402,7 +474,7 @@ public class TopUpService {
                 rail != null && rail.simulated(), t.getStatus(), t.getAmount().setScale(2, java.math.RoundingMode.HALF_UP),
                 t.getCurrency(), a.getAccountNumber(),
                 t.getStatus() == RailTransferStatus.CREATED ? t.getApprovalUrl() : null, reference,
-                t.getFailureReason(), t.getCreatedAt());
+                t.getFailureReason(), t.getCreatedAt(), t.getOnwardRail());
     }
 
     private static String truncate(String s, int max) {

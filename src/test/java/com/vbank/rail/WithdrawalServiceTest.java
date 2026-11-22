@@ -288,4 +288,53 @@ class WithdrawalServiceTest {
         assertTrue(rows.isEmpty());
         assertTrue(rail.requestIds.isEmpty());
     }
+
+    // ------------------------------------------------------------------ moves
+
+    private RailTransfer arrivedMove(String amount) {
+        RailTransfer in = new RailTransfer();
+        in.setPublicId("3f2b8c1e-5d6a-4b7c-9e8f-0a1b2c3d4e5f");
+        in.setUserId(USER);
+        in.setAccountId(customer.getId());
+        in.setRail("PAYPAL");
+        in.setDirection(RailDirection.IN);
+        in.setAmount(new BigDecimal(amount));
+        in.setCurrency("USD");
+        in.setStatus(RailTransferStatus.COMPLETED);
+        in.setOnwardRail("FAKE");
+        in.setOnwardDestination("me@example.com");
+        return store(in);
+    }
+
+    @Test
+    void aMovesOnwardLegIsSentOnceAndLinkedToItsTopUp() {
+        rail.nextPayout = result(PayoutStatus.COMPLETED, "SUCCESS", null);
+        RailTransfer in = arrivedMove("40.00");
+
+        RailTransfer out = service.startOnward(in);
+        RailTransfer again = service.startOnward(in);
+
+        assertEquals(RailTransferStatus.COMPLETED, out.getStatus());
+        assertEquals(out.getId(), in.getOnwardTransferId(), "the top-up points at its onward leg");
+        assertEquals(out.getId(), again.getId());
+        assertEquals(1, rail.requestIds.size(), "sent once however often the arrival is reported");
+        assertEquals(0, customer.getBalance().compareTo(new BigDecimal("60.00")));
+        verifyNoInteractions(pins); // the PIN was checked when the move started
+    }
+
+    @Test
+    void aMoveOverTheLimitsIsRefusedUpFrontAndItsOnwardLegNeverHoldsMoney() {
+        ApiException early = assertThrows(ApiException.class,
+                () -> service.checkOnward(customer, "FAKE", "me@example.com", new BigDecimal("200.00")));
+        assertEquals("LIMIT_DAILY", early.getCode());
+        ApiException bad = assertThrows(ApiException.class,
+                () -> service.checkOnward(customer, "FAKE", "not-an-email", BigDecimal.TEN));
+        assertEquals("INVALID_DESTINATION", bad.getCode());
+        assertEquals("me@example.com", service.checkOnward(customer, "FAKE", " Me@Example.com ", BigDecimal.TEN));
+
+        ApiException late = assertThrows(ApiException.class, () -> service.startOnward(arrivedMove("200.00")));
+        assertEquals("LIMIT_DAILY", late.getCode());
+        assertTrue(postings.isEmpty());
+        assertTrue(rail.requestIds.isEmpty());
+    }
 }

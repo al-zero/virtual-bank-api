@@ -15,5 +15,8 @@ public interface RailTransferRepository extends JpaRepository<RailTransfer, Long
     long countByRailAndStatus(String rail, RailTransferStatus status);
     long countByRailAndDirectionAndStatus(String rail, RailDirection direction, RailTransferStatus status);
     List<RailTransfer> findTop20ByDirectionAndStatusOrderByIdAsc(RailDirection direction, RailTransferStatus status);
+    List<RailTransfer> findTop20ByStatusAndOnwardRailIsNotNullAndOnwardTransferIdIsNullAndOnwardNoteIsNullOrderByIdAsc(
+            RailTransferStatus status);
+    List<RailTransfer> findByUserIdAndOnwardRailIsNotNullOrderByIdDesc(Long userId, Pageable page);
     List<RailTransfer> findByUserIdAndDirectionOrderByIdDesc(Long userId, RailDirection direction, Pageable page);
 }

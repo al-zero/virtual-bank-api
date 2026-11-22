@@ -82,13 +82,36 @@ class TopUpServiceTest {
         }
     }
 
+    /** A rail like EcoCash: approved with a PIN on the phone, no web page. */
+    static class FakePhoneRail extends FakeRail {
+        String payer;
+
+        @Override public String code() { return "PHONEPAY"; }
+        @Override public String displayName() { return "PhonePay"; }
+        @Override public PayInMethod payInMethod() { return PayInMethod.PHONE; }
+
+        @Override
+        public PayInSession startPayIn(String requestId, Money amount, String returnUrl, String cancelUrl, String payer) {
+            this.payer = payer;
+            return new PayInSession(requestId, null);
+        }
+
+        @Override
+        public CaptureResult capturePayIn(String providerReference, Money expected, String payer) {
+            captures++;
+            return nextCapture;
+        }
+    }
+
     private final FakeRail rail = new FakeRail();
+    private final FakePhoneRail phoneRail = new FakePhoneRail();
     private final Map<Long, RailTransfer> railRows = new HashMap<>();
     private final Map<Long, Account> accountRows = new HashMap<>();
     private final Map<Long, LedgerTransaction> postings = new HashMap<>();
     private final List<ProviderEvent> eventRows = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong(100);
     private final EventPublisher events = mock(EventPublisher.class);
+    private final WithdrawalService withdrawals = mock(WithdrawalService.class);
     private Account customer;
     private Account zwg;
     private TopUpService service;
@@ -164,8 +187,8 @@ class TopUpServiceTest {
                 null, null, new AppProperties.Clients("http://web.example", "http://phone.example", "vbank://app/topup/"), null);
 
         service = new TopUpService(transfers, providerEvents, accounts, accountService, users, ledger, ledgerTx,
-                new PaymentRails(List.of(rail)), mock(AuditService.class), events, props, new TransactionTemplate(tm), clock,
-                mock(WithdrawalService.class));
+                new PaymentRails(List.of(rail, phoneRail)), mock(AuditService.class), events, props, new TransactionTemplate(tm), clock,
+                withdrawals);
     }
 
     private RailTransfer store(RailTransfer t) {
@@ -207,6 +230,31 @@ class TopUpServiceTest {
         assertEquals("https://pay.example/approve", v.approvalUrl());
         assertEquals("https://bank.example/api/v1/topups/return/FAKE", rail.lastReturnUrl);
         assertEquals(0, customer.getBalance().compareTo(new BigDecimal("5.00")), "nothing moves before capture");
+    }
+
+    @Test
+    void aPhoneRailNeedsAValidNumberAndCompletesWithoutAWebPage() {
+        ApiException bad = assertThrows(ApiException.class, () -> service.start(USER,
+                new StartTopUp("1000234567", BigDecimal.TEN, "PHONEPAY", null, "12345"), null));
+        assertEquals("INVALID_PAYER", bad.getCode());
+
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.COMPLETED, "EC-1", new Money(BigDecimal.TEN, "USD"), null);
+        TopUpView v = service.start(USER, new StartTopUp("1000234567", BigDecimal.TEN, "PHONEPAY", null, "077 200 0001"), null);
+
+        assertEquals("263772000001", phoneRail.payer, "number normalised before it reaches the rail");
+        assertEquals(RailTransferStatus.COMPLETED, v.status());
+        assertNull(v.approvalUrl());
+        assertEquals(0, customer.getBalance().compareTo(new BigDecimal("15.00")));
+    }
+
+    @Test
+    void aPhoneTopUpTheCustomerHasNotApprovedYetStaysOpen() {
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.PENDING, null, null, null);
+
+        TopUpView v = service.start(USER, new StartTopUp("1000234567", BigDecimal.TEN, "PHONEPAY", null, "0772000001"), null);
+
+        assertEquals(RailTransferStatus.CREATED, v.status());
+        assertTrue(postings.isEmpty());
     }
 
     @Test
@@ -331,5 +379,60 @@ class TopUpServiceTest {
                 () -> service.start(USER, new StartTopUp("1000234567", BigDecimal.TEN, "NOPE", null), null));
         assertEquals("RAIL_NOT_AVAILABLE", unknown.getCode());
         assertTrue(railRows.isEmpty());
+    }
+
+    // ------------------------------------------------------------------ moves
+
+    private TopUpView startMove() {
+        return service.start(USER, new StartTopUp("1000234567", BigDecimal.TEN, "PHONEPAY", null, "0772000001",
+                "paypal", "me@example.com"), "m1");
+    }
+
+    @Test
+    void aMoveSendsTheMoneyOnOnceItArrivesAndOnlyOnce() {
+        when(withdrawals.startOnward(any())).thenAnswer(i -> {
+            RailTransfer in = i.getArgument(0);
+            in.setOnwardTransferId(999L);
+            return in;
+        });
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.PENDING, null, null, null);
+        TopUpView v = startMove();
+        verify(withdrawals, never()).startOnward(any()); // nothing goes out before the money is in
+
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.COMPLETED, "EC-1", new Money(BigDecimal.TEN, "USD"), null);
+        service.capture(USER, v.id());
+        service.capture(USER, v.id());
+        service.sweepMoves();
+
+        verify(withdrawals, times(1)).startOnward(any());
+        RailTransfer row = railRows.values().iterator().next();
+        assertEquals("PAYPAL", row.getOnwardRail());
+        assertEquals("PAYPAL", service.get(USER, v.id()).onwardRail());
+    }
+
+    @Test
+    void aMoveThatCannotBeSentOnKeepsTheMoneyAndSaysWhy() {
+        when(withdrawals.startOnward(any())).thenThrow(new ApiException(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                "LIMIT_DAILY", "This would take you over today's limit"));
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.COMPLETED, "EC-1", new Money(BigDecimal.TEN, "USD"), null);
+
+        TopUpView v = startMove();
+        service.capture(USER, v.id());
+
+        RailTransfer row = railRows.values().iterator().next();
+        assertEquals(RailTransferStatus.COMPLETED, row.getStatus());
+        assertEquals("This would take you over today's limit", row.getOnwardNote());
+        assertEquals(0, customer.getBalance().compareTo(new BigDecimal("15.00")), "the money stays in the account");
+        verify(withdrawals, times(1)).startOnward(any()); // not retried once the note is written
+    }
+
+    @Test
+    void aFailedSourcePaymentNeverSendsAnything() {
+        phoneRail.nextCapture = new CaptureResult(CaptureStatus.FAILED, null, null, "Insufficient funds");
+
+        startMove();
+
+        verify(withdrawals, never()).startOnward(any());
+        assertTrue(postings.isEmpty());
     }
 }

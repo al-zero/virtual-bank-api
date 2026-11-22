@@ -51,7 +51,22 @@ public record AppProperties(
     public record Clients(String webUrl, String mobileApiBaseUrl, String mobileDeepLink) {}
 
     /** External payment rails. Each one is switched on with its own {@code enabled} flag. */
-    public record Rails(PayPal paypal, SimulatedPayout simulatedPayout) {}
+    public record Rails(PayPal paypal, SimulatedPayout simulatedPayout, EcoCash ecocash) {}
+
+    /**
+     * EcoCash (developers.ecocash.co.zw). Two credential sets: Online Payments (top-ups, HTTP Basic) and the
+     * service API used for Merchant to Subscriber payouts and lookups (X-Client-Id/X-Client-Secret headers plus a
+     * channel user whose password is sent encrypted; the API Console shows the encrypted value).
+     *
+     * @param paymentsUrl e.g. https://developers.ecocash.co.zw/sandbox/payment/v1
+     * @param serviceUrl  e.g. https://developers.ecocash.co.zw/api/serviceRequest
+     * @param merchantPin the merchant's PIN; in the sandbox it picks the outcome (0000 succeeds)
+     */
+    public record EcoCash(boolean enabled, String paymentsUrl, String paymentsUsername, String paymentsPassword,
+                          String merchantCode, String merchantPin, String merchantNumber, String merchantName,
+                          String superMerchantName, String terminalId, String location,
+                          String serviceUrl, String clientId, String clientSecret, String apiUsername,
+                          String apiPasswordEncrypted, String channelCode, String walletId, Set<String> currencies) {}
 
     /**
      * T39: a clearly labelled payout for rails that cannot send money out (EcoCash, Square, ...). The ledger moves

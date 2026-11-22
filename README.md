@@ -13,6 +13,10 @@ docker exec -it $(docker compose ps -q sqlserver) /opt/mssql-tools18/bin/sqlcmd 
 mvn spring-boot:run
 ```
 
+Provider keys never go in `src/main/resources/application.yml`. Pass them as environment variables
+(`PAYPAL_CLIENT_ID`, `ECOCASH_PAYMENTS_USERNAME`, ...) or put them in `config/application.yml` in this folder:
+Spring Boot loads it on top of the bundled config, and it is gitignored.
+
 Flyway creates the tables on start. Activation emails and SMS messages are printed in the
 application log (`ConsoleNotificationSender`); the 6-digit code and links are in there.
 Swagger UI: http://localhost:8080/swagger-ui.html
@@ -132,6 +136,26 @@ Money is never sent before it is held:
 - Withdrawals share the daily limit with transfers; a returned withdrawal no longer counts.
 - Events: `payout.completed`, `payout.failed`. Webhooks: add `PAYMENT.PAYOUTS-ITEM.*` to the PayPal webhook.
 
+### EcoCash (USD and ZWG)
+
+- **Top-up** (Online Payments): the app sends the customer's EcoCash number; EcoCash asks them for their PIN on
+  their phone. There is no web page: the app shows "Approve on your phone" and checks with EcoCash's lookup. In the
+  sandbox the PIN is simulated and the outcome is chosen by `merchant-pin` (0000 succeeds, 1111 insufficient
+  funds, 2222 wrong PIN, 9999 over limit).
+- **Withdrawal** (Merchant to Subscriber): pays an EcoCash number. EcoCash documents no idempotency key, so the
+  adapter looks a payout up (EXTERNALTRANSACTIONLOOKUP) before sending it; a retry can never pay twice.
+- **Notifications**: EcoCash posts to `/api/v1/webhooks/ecocash`, but the format and signing are undocumented, so
+  a notification only triggers our own lookup; its content is never trusted.
+
+Setup (developers.ecocash.co.zw, free sandbox):
+1. Register, then under **Sandbox → Instant Payments** copy the username and password, and note the merchant code
+   and number. Set `ECOCASH_ENABLED=true`, `ECOCASH_PAYMENTS_USERNAME`, `ECOCASH_PAYMENTS_PASSWORD`,
+   `ECOCASH_MERCHANT_CODE`, `ECOCASH_MERCHANT_NUMBER`.
+2. Under **Test Numbers**, whitelist (and OTP-verify) the numbers you will pay from and to.
+3. For withdrawals, under **Your Credentials** copy the client id/secret and the channel API user, and generate the
+   encrypted password in the **API Console**: `ECOCASH_CLIENT_ID`, `ECOCASH_CLIENT_SECRET`, `ECOCASH_API_USERNAME`,
+   `ECOCASH_API_PASSWORD_ENCRYPTED`. Without these EcoCash offers top-ups only.
+
 ### PayPal sandbox setup (T34)
 
 1. Sign in at developer.paypal.com → Apps & Credentials → **Sandbox** → Create App (type Merchant).
@@ -157,3 +181,24 @@ at the currency's per-transfer limit.
 - Rate limiter is in memory (one instance).
 - Notifications are logged, not sent. Implement `NotificationSender` for real SMTP and an SMS gateway.
 - No integration tests yet: add Testcontainers (SQL Server) next.
+
+### Moving money between rails (PayPal ⇄ EcoCash)
+
+`POST /api/v1/moves` moves money from one rail to another in one step, through the customer's account:
+
+```json
+{ "accountNumber": "7453121381", "amount": 5.00, "fromRail": "PAYPAL", "toRail": "ECOCASH",
+  "destination": "0771234567", "pin": "123456", "client": "WEB" }
+```
+
+(`payer` is also needed when the source is a phone rail such as EcoCash.) The PIN is checked once, and the
+onward leg (destination, limits, payout rail) is checked **before** anything moves. Then:
+
+1. A top-up from `fromRail` (approve at `approvalUrl`, or on the phone). Nothing goes out before it arrives.
+2. Once it is credited, the bank starts a withdrawal to `toRail` by itself (keyed `move-<id>`, so it starts once
+   however many paths report the arrival; a sweep picks up any that were interrupted).
+3. If the onward leg cannot start, or the destination refuses it, the money stays in (or comes back to) the account.
+
+Status: `PAYING_IN` → `SENDING` → `COMPLETED`, or `KEPT` (in the account; `note` says why) or `FAILED` (nothing
+taken). Poll `POST /api/v1/moves/{id}/refresh`. After a PayPal approval the browser comes back to the portal's
+`/move?move=<id>` or the app's `vbank://app/move/<id>`. Both legs appear in the account history.
