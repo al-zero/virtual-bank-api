@@ -5,6 +5,7 @@ import com.vbank.account.AccountKind;
 import com.vbank.account.AccountRepository;
 import com.vbank.account.AccountService;
 import com.vbank.common.ApiException;
+import com.vbank.common.Currencies;
 import com.vbank.ledger.LedgerService;
 import com.vbank.ledger.LedgerService.Posting;
 import com.vbank.ledger.LedgerTransaction;
@@ -50,6 +51,7 @@ public class DevFundingController {
         Account target = accounts.findByAccountNumber(r.accountNumber())
                 .filter(a -> a.getKind() == AccountKind.CUSTOMER)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND", "No account with that number"));
+        Currencies.requirePrecision(r.amount(), target.getCurrency());
         Account funding = accountService.systemAccount("FUNDING", target.getCurrency());
         LedgerTransaction t = ledger.post(new Posting(TransactionType.FUNDING, funding, target, r.amount(),
                 "Test funding", userId, null));

@@ -74,9 +74,49 @@ app:
       ZWG:
         per-transfer-max: 25000.00
         daily-max: 100000.00
+      # UAE dirham, for Gulf top-ups (Ziina). Roughly the USD limits at 3.67 AED per USD.
+      AED:
+        per-transfer-max: 3500.00
+        daily-max: 18000.00
+      # The rest are roughly the USD limits at December 2026 rates. No real payment rail covers them yet: money
+      # comes in through the MOCK rail or a conversion, and withdrawals are simulated.
+      ZAR:
+        per-transfer-max: 18000.00
+        daily-max: 90000.00
+      GBP:
+        per-transfer-max: 800.00
+        daily-max: 4000.00
+      SAR:
+        per-transfer-max: 3750.00
+        daily-max: 18750.00
+      CNY:
+        per-transfer-max: 7000.00
+        daily-max: 35000.00
+      # Yen has no decimals (see Currencies).
+      JPY:
+        per-transfer-max: 160000
+        daily-max: 800000
+      # Simulation only: sanctions and card-network suspensions rule out a real rouble rail.
+      RUB:
+        per-transfer-max: 80000.00
+        daily-max: 400000.00
   pin:
     max-attempts: 3
     lock-minutes: 30
+  # Converting between a customer's own accounts (POST /api/v1/fx/quotes, then /fx/conversions).
+  fx:
+    # ZWG is left out: there is no reliable public mid-market rate for it.
+    currencies: USD,AED,ZAR,GBP,SAR,CNY,JPY,RUB
+    # Free, no key; units per 1 USD, updated daily. Attribution: "Rates by Exchange Rate API" (exchangerate-api.com).
+    rate-url: ${FX_RATE_URL:https://open.er-api.com/v6/latest/USD}
+    cache-minutes: 60
+    quote-seconds: 60
+    # Percent taken off the mid-market rate. 0 = the international rate, no markup.
+    spread-percent: ${FX_SPREAD_PERCENT:0}
+    # Official pegs (units per USD), used only when the rate feed cannot be reached.
+    pegs:
+      AED: 3.6725
+      SAR: 3.75
   dev-tools:
     # Enables POST /api/v1/dev/fund and the MOCK payment rail (simulated top-ups). Never turn on outside
     # local development.
@@ -96,7 +136,7 @@ app:
     # T39: withdrawals for rails without a payout API. Clearly labelled "simulated"; no real money is sent.
     simulated-payout:
       enabled: ${SIMULATED_PAYOUTS_ENABLED:true}
-      currencies: USD,ZWG
+      currencies: USD,ZWG,AED,ZAR,GBP,SAR,CNY,JPY,RUB
     # EcoCash (developers.ecocash.co.zw > Sandbox). Top-ups use the Online Payments credentials; withdrawals
     # (Merchant to Subscriber) also need the service API client id/secret and channel user. Credentials come from
     # the ECOCASH_* variables or ./config/application.yml (gitignored); never commit them.
@@ -133,6 +173,28 @@ app:
       webhook-id: ${PAYPAL_WEBHOOK_ID:}
       currencies: USD
       brand-name: Virtual Bank
+    # Ziina (UAE), top-ups in AED through the Payment Intent API. The key is a token from
+    # ziina.com/business/connect; register the webhook (POST /webhook with url and secret) to
+    # <public-base-url>/api/v1/webhooks/ZIINA. Keys come from ZIINA_* or ./config/application.yml; never commit them.
+    ziina:
+      enabled: ${ZIINA_ENABLED:false}
+      base-url: ${ZIINA_BASE_URL:https://api-v2.ziina.com/api}
+      api-key: ${ZIINA_API_KEY:}
+      webhook-secret: ${ZIINA_WEBHOOK_SECRET:}
+      # Test payments: any card works and nothing is charged. Ziina has no separate sandbox host.
+      test: ${ZIINA_TEST:true}
+      currencies: AED
+    # Stripe Checkout, top-ups by card. Use the test secret key from dashboard.stripe.com (test mode); a live key is
+    # refused unless STRIPE_ALLOW_LIVE=true. Webhook: <public-base-url>/api/v1/webhooks/STRIPE. Keys come from
+    # STRIPE_* or ./config/application.yml; never commit them.
+    stripe:
+      enabled: ${STRIPE_ENABLED:false}
+      base-url: ${STRIPE_BASE_URL:https://api.stripe.com}
+      secret-key: ${STRIPE_SECRET_KEY:}
+      webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+      allow-live: ${STRIPE_ALLOW_LIVE:false}
+      # What Stripe accepts depends on your account's country. Add SAR or CNY here if yours takes them.
+      currencies: ${STRIPE_CURRENCIES:GBP,JPY,ZAR}
 
 #spring:
 #  application:

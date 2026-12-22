@@ -3,6 +3,7 @@ package com.vbank.notification;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.vbank.common.Currencies;
 import com.vbank.common.Names;
 import com.vbank.events.OutboxRelay;
 import com.vbank.events.ProcessedEvent;
@@ -11,7 +12,6 @@ import com.vbank.rail.PaymentRails;
 import com.vbank.user.User;
 import com.vbank.user.UserRepository;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Clock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,8 +107,8 @@ public class TransactionNotificationConsumer {
     }
 
     private static String amount(JsonNode p) {
-        BigDecimal a = new BigDecimal(p.path("amount").asText("0")).setScale(2, RoundingMode.HALF_UP);
-        return a.toPlainString() + " " + p.path("currency").asText();
+        String currency = p.path("currency").asText();
+        return Currencies.plain(new BigDecimal(p.path("amount").asText("0")), currency) + " " + currency;
     }
 
     private static Long eventId(String header) {

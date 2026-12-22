@@ -145,7 +145,7 @@ class WithdrawalServiceTest {
         AppProperties props = new AppProperties(null, null, null, null, null, null,
                 new AppProperties.Accounts("USD", Map.of(
                         "USD", new AppProperties.CurrencyLimits(new BigDecimal("1000"), new BigDecimal("150")))),
-                null, null, null, null);
+                null, null, null, null, null);
         PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
         when(tm.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 

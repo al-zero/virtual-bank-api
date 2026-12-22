@@ -27,6 +27,11 @@ public interface PaymentRailAdapter {
     /** Currencies this rail can move. */
     Set<String> currencies();
 
+    /** The smallest pay-in the provider accepts in this currency, if it has one (Ziina: 2 AED). */
+    default Optional<BigDecimal> minimumPayIn(String currency) {
+        return Optional.empty();
+    }
+
     /** True for stand-ins that move no real money, so clients can label them. */
     default boolean simulated() {
         return false;

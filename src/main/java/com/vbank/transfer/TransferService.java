@@ -7,6 +7,7 @@ import com.vbank.account.AccountRepository;
 import com.vbank.account.AccountStatus;
 import com.vbank.audit.AuditService;
 import com.vbank.common.ApiException;
+import com.vbank.common.Currencies;
 import com.vbank.common.Names;
 import com.vbank.events.EventPublisher;
 import com.vbank.ledger.LedgerEntry;
@@ -144,15 +145,16 @@ public class TransferService {
         }
 
         BigDecimal amount = r.amount();
+        Currencies.requirePrecision(amount, from.getCurrency());
         TransferLimits.Usage usage = limits.usage(from.getId(), from.getCurrency());
         if (amount.compareTo(usage.perTransferMax()) > 0) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_PER_TRANSFER",
-                    "The most you can send at once is " + usage.perTransferMax().toPlainString() + " " + from.getCurrency(),
+                    "The most you can send at once is " + Currencies.plain(usage.perTransferMax(), from.getCurrency()) + " " + from.getCurrency(),
                     Map.of("perTransferMax", usage.perTransferMax()));
         }
         if (usage.usedToday().add(amount).compareTo(usage.dailyMax()) > 0) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_DAILY",
-                    "This would take you over today's limit of " + usage.dailyMax().toPlainString() + " " + from.getCurrency(),
+                    "This would take you over today's limit of " + Currencies.plain(usage.dailyMax(), from.getCurrency()) + " " + from.getCurrency(),
                     Map.of("dailyMax", usage.dailyMax(), "remainingToday", usage.remainingToday()));
         }
 

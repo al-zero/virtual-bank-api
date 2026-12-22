@@ -201,6 +201,72 @@ Inspect a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consume
 - Notifications are logged, not sent. Implement `NotificationSender` for real SMTP and an SMS gateway.
 - No integration tests yet: add Testcontainers (SQL Server) next.
 
+### Gulf top-ups: Ziina (phase 5, T44)
+
+Users can open an **AED** account (`POST /api/v1/accounts` with `{"currency":"AED"}`) and top it up through Ziina (UAE):
+
+- `ZiinaAdapter` uses the Payment Intent API (`https://api-v2.ziina.com/api`). The customer pays on Ziina's hosted
+  page and comes back to `/topups/return/ZIINA?token=<intent id>`. Ziina has no capture step: the return page, the
+  app and the webhook all read the intent and credit it once its status is `completed`. Amounts go in fils (minor
+  units), and the minimum is 2 AED (`TOPUP_MINIMUM`).
+- Webhook: register `<public-base-url>/api/v1/webhooks/ZIINA` with a secret (`POST /webhook` at Ziina, one URL
+  per account). Ziina signs the body as hex HMAC-SHA256 in `X-Hmac-Signature`. Only `payment_intent.status.updated`
+  is acted on.
+- **Top-up only.** Ziina's Transfer API pays other Ziina users, not banks or wallets, and has no test mode.
+  Withdrawals from AED use the labelled simulated payout. AED cannot move to USD rails until there is an FX step.
+- Ziina has no separate sandbox host. `ZIINA_TEST=true` (the default) creates test payments, where any card works
+  and nothing is charged.
+
+```bash
+ZIINA_ENABLED=true ZIINA_API_KEY=... ZIINA_WEBHOOK_SECRET=... mvn spring-boot:run
+```
+
+Without keys, `DEV_TOOLS_ENABLED=true` lets the MOCK rail top up AED accounts too.
+
+### Card top-ups: Stripe
+
+- `StripeAdapter` opens a Stripe Checkout page for GBP, JPY and ZAR (`STRIPE_CURRENCIES`; add SAR or CNY if your
+  Stripe account's country accepts them). The return page, the app and the webhook all read the Checkout session and
+  credit it only when Stripe says it is `complete` **and** `paid`. Top-up only.
+- Yen is sent whole (JPY 1500 is `1500`), the others in minor units (GBP 10.50 is `1050`).
+- Only test keys are accepted. A live key stops the API from starting unless `STRIPE_ALLOW_LIVE=true`.
+- Webhook: `<public-base-url>/api/v1/webhooks/STRIPE` with `checkout.session.completed`,
+  `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.
+  Locally: `stripe listen --forward-to localhost:8080/api/v1/webhooks/STRIPE`, which prints the `whsec_...` secret.
+
+```bash
+STRIPE_ENABLED=true STRIPE_SECRET_KEY=sk_test_... STRIPE_WEBHOOK_SECRET=whsec_... mvn spring-boot:run
+```
+
+Pay with card 4242 4242 4242 4242, any future expiry and any CVC.
+
+### Currencies
+
+USD, ZWG, AED, ZAR, GBP, SAR, CNY, JPY and RUB, set with their limits in `app.accounts.currencies`. Yen has no decimals
+(`Currencies`). SAR, CNY and RUB have no real rail: they are filled by the MOCK rail or a conversion, and their
+withdrawals are simulated. RUB is meant to stay that way (sanctions, card-network suspensions).
+
+### Currency conversion
+
+Customers convert between their own accounts at the international mid-market rate, with no fee by default:
+
+1. `POST /api/v1/fx/quotes` with `fromAccountNumber`, `toAccountNumber` and `amount` fixes the rate for 60 seconds
+   (`app.fx.quote-seconds`). Nothing moves yet.
+2. `POST /api/v1/fx/conversions` with `quoteId` and `pin` converts. Sending the same quote again returns the same
+   conversion, so a retry never converts twice. An expired quote returns `FX_QUOTE_EXPIRED`.
+
+`GET /api/v1/fx/rates?from=AED&to=USD` shows today's rate.
+
+- **Ledger:** a conversion is two `FX` postings, one per currency: customer AED → the bank's `FX` AED account, then
+  the `FX` USD account → customer USD. Each currency still sums to zero on its own. The amount received is rounded
+  down to the cent.
+- **Rates:** from open.er-api.com (free, no key, updated daily, cached for an hour). If the feed is down, AED uses
+  its official peg of 3.6725 per USD and the quote says `rateSource: PEG`. Attribution: rates by exchangerate-api.com.
+- **Config:** `app.fx.currencies` (all currencies except ZWG; ZWG is left out because there is no reliable public
+  mid-market rate). `FX_SPREAD_PERCENT` takes a margin off the rate (0 by default).
+- Conversions do not count towards the daily transfer limit, since no money leaves the bank, but each one is capped
+  at the source currency's per-transfer limit.
+
 ### Moving money between rails (PayPal ⇄ EcoCash)
 
 `POST /api/v1/moves` moves money from one rail to another in one step, through the customer's account:

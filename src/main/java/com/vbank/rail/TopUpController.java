@@ -1,6 +1,7 @@
 package com.vbank.rail;
 
 import com.vbank.common.ApiException;
+import com.vbank.common.Currencies;
 import com.vbank.config.AppProperties;
 import com.vbank.rail.TopUpService.StartTopUp;
 import com.vbank.rail.TopUpService.TopUpView;
@@ -117,7 +118,7 @@ public class TopUpController {
             return forward;
         }
         return ResponseEntity.ok(switch (v.status()) {
-            case COMPLETED -> page("Money added", v.currency() + " " + v.amount().setScale(2).toPlainString()
+            case COMPLETED -> page("Money added", v.currency() + " " + Currencies.plain(v.amount(), v.currency())
                     + " is in your account.");
             case CREATED -> page("Almost done", "We're waiting for " + v.railName() + " to confirm. Check the app in a minute.");
             default -> page("Top-up failed", "No money was taken. You can try again in the app.");

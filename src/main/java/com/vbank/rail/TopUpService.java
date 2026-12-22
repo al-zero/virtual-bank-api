@@ -7,6 +7,7 @@ import com.vbank.account.AccountService;
 import com.vbank.account.AccountStatus;
 import com.vbank.audit.AuditService;
 import com.vbank.common.ApiException;
+import com.vbank.common.Currencies;
 import com.vbank.config.AppProperties;
 import com.vbank.events.EventPublisher;
 import com.vbank.ledger.LedgerService;
@@ -129,11 +130,18 @@ public class TopUpService {
         Account account = ownedActive(userId, r.accountNumber());
         PaymentRailAdapter rail = rails.forPayIn(r.rail(), account.getCurrency());
         BigDecimal amount = r.amount();
+        Currencies.requirePrecision(amount, account.getCurrency());
         BigDecimal max = props.accounts().currencies().get(account.getCurrency()).perTransferMax();
         if (amount.compareTo(max) > 0) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "TOPUP_LIMIT",
-                    "The most you can add at once is " + max.toPlainString() + " " + account.getCurrency(),
+                    "The most you can add at once is " + Currencies.plain(max, account.getCurrency()) + " " + account.getCurrency(),
                     Map.of("max", max));
+        }
+        Optional<BigDecimal> min = rail.minimumPayIn(account.getCurrency());
+        if (min.isPresent() && amount.compareTo(min.get()) < 0) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "TOPUP_MINIMUM",
+                    "The least you can add with " + rail.displayName() + " is " + min.get().toPlainString() + " "
+                            + account.getCurrency(), Map.of("min", min.get()));
         }
         String payer = null;
         if (rail.payInMethod() == PaymentRailAdapter.PayInMethod.PHONE) {
@@ -449,6 +457,8 @@ public class TopUpService {
     private RailTransfer byProviderReference(String railCode, String providerReference) {
         String code = railCode == null ? "" : railCode.toUpperCase();
         return transfers.findByRailAndProviderReference(code, providerReference)
+                // Stripe sends the user back with our own id (an unguessable UUID) instead of its session id.
+                .or(() -> transfers.findByPublicId(providerReference).filter(t -> t.getRail().equals(code)))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TOPUP_NOT_FOUND", "No top-up with that reference"));
     }
 

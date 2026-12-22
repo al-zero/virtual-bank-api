@@ -17,7 +17,8 @@ public record AppProperties(
         Pin pin,
         Rails rails,
         Clients clients,
-        Operators operators) {
+        Operators operators,
+        Fx fx) {
 
     public record Jwt(String secret, long accessTtlMinutes, long refreshTtlDays) {}
 
@@ -36,6 +37,19 @@ public record AppProperties(
 
     public record Pin(int maxAttempts, long lockMinutes) {}
 
+    /**
+     * Currency conversion between a customer's own accounts.
+     *
+     * @param currencies    currencies that can be converted to and from each other
+     * @param rateUrl       a feed of units per 1 USD in open.er-api.com's format
+     * @param cacheMinutes  how long fetched rates are reused
+     * @param quoteSeconds  how long a quoted rate holds
+     * @param spreadPercent taken off the market rate; 0 converts at the mid-market rate
+     * @param pegs          units per 1 USD for pegged currencies, used when the feed is unavailable
+     */
+    public record Fx(Set<String> currencies, String rateUrl, long cacheMinutes, long quoteSeconds,
+                     BigDecimal spreadPercent, Map<String, BigDecimal> pegs) {}
+
     /** People who run the bank: they can see operator views such as the bank's PayPal account. */
     public record Operators(java.util.List<String> emails) {}
 
@@ -51,7 +65,8 @@ public record AppProperties(
     public record Clients(String webUrl, String mobileApiBaseUrl, String mobileDeepLink) {}
 
     /** External payment rails. Each one is switched on with its own {@code enabled} flag. */
-    public record Rails(PayPal paypal, SimulatedPayout simulatedPayout, EcoCash ecocash) {}
+    public record Rails(PayPal paypal, SimulatedPayout simulatedPayout, EcoCash ecocash, Ziina ziina,
+                        Stripe stripe) {}
 
     /**
      * EcoCash (developers.ecocash.co.zw). Two credential sets: Online Payments (top-ups, HTTP Basic) and the
@@ -81,4 +96,25 @@ public record AppProperties(
      */
     public record PayPal(boolean enabled, String baseUrl, String clientId, String clientSecret, String webhookId,
                          Set<String> currencies, String brandName) {}
+
+    /**
+     * Ziina (UAE), top-ups only. The API key is a token from ziina.com/business/connect.
+     *
+     * @param baseUrl       https://api-v2.ziina.com/api (Ziina has no separate sandbox host)
+     * @param test          true creates test payments: any card works and nothing is charged
+     * @param webhookSecret the secret sent when registering the webhook; signs X-Hmac-Signature
+     */
+    public record Ziina(boolean enabled, String baseUrl, String apiKey, String webhookSecret, boolean test,
+                        Set<String> currencies) {}
+
+    /**
+     * Stripe Checkout, top-ups only.
+     *
+     * @param secretKey     sk_test_... (or a restricted rk_test_... key) from the Stripe dashboard
+     * @param webhookSecret whsec_... shown for the webhook endpoint, or by {@code stripe listen}
+     * @param allowLive     must be true before a live key is accepted, so real cards are never charged by accident
+     * @param currencies    currencies offered; which ones Stripe accepts depends on the account's country
+     */
+    public record Stripe(boolean enabled, String baseUrl, String secretKey, String webhookSecret, boolean allowLive,
+                         Set<String> currencies) {}
 }

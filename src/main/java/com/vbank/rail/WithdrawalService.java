@@ -7,6 +7,7 @@ import com.vbank.account.AccountService;
 import com.vbank.account.AccountStatus;
 import com.vbank.audit.AuditService;
 import com.vbank.common.ApiException;
+import com.vbank.common.Currencies;
 import com.vbank.events.EventPublisher;
 import com.vbank.ledger.LedgerService;
 import com.vbank.ledger.LedgerService.Posting;
@@ -140,15 +141,16 @@ public class WithdrawalService {
     }
 
     private void checkLimits(Account account, BigDecimal amount) {
+        Currencies.requirePrecision(amount, account.getCurrency());
         TransferLimits.Usage usage = limits.usage(account.getId(), account.getCurrency());
         if (amount.compareTo(usage.perTransferMax()) > 0) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_PER_TRANSFER",
-                    "The most you can withdraw at once is " + usage.perTransferMax().toPlainString() + " " + account.getCurrency(),
+                    "The most you can withdraw at once is " + Currencies.plain(usage.perTransferMax(), account.getCurrency()) + " " + account.getCurrency(),
                     Map.of("perTransferMax", usage.perTransferMax()));
         }
         if (usage.usedToday().add(amount).compareTo(usage.dailyMax()) > 0) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LIMIT_DAILY",
-                    "This would take you over today's limit of " + usage.dailyMax().toPlainString() + " " + account.getCurrency(),
+                    "This would take you over today's limit of " + Currencies.plain(usage.dailyMax(), account.getCurrency()) + " " + account.getCurrency(),
                     Map.of("dailyMax", usage.dailyMax(), "remainingToday", usage.remainingToday()));
         }
     }

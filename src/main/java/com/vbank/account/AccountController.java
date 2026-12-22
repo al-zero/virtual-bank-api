@@ -139,7 +139,8 @@ public class AccountController {
             boolean outgoing = e.getAmount().signum() < 0;
             Account other = otherById.get(outgoing ? t.getDestinationAccountId() : t.getSourceAccountId());
             String name = other.getKind() == AccountKind.SYSTEM
-                    ? rails.displayName(other.getSystemCode()).orElse("Virtual Bank")
+                    ? ("FX".equals(other.getSystemCode()) ? "Currency exchange"
+                            : rails.displayName(other.getSystemCode()).orElse("Virtual Bank"))
                     : Names.mask(ownerById.get(other.getUserId()).getFullName());
             String otherNumber = other.getKind() == AccountKind.SYSTEM ? null : Names.maskAccount(other.getAccountNumber());
             return new TransactionItem(t.getReference(), t.getType().name(), outgoing ? "DEBIT" : "CREDIT",

@@ -184,7 +184,7 @@ class TopUpServiceTest {
                 new AppProperties.Accounts("USD", Map.of(
                         "USD", new AppProperties.CurrencyLimits(new BigDecimal("1000"), new BigDecimal("5000")),
                         "ZWG", new AppProperties.CurrencyLimits(new BigDecimal("25000"), new BigDecimal("100000")))),
-                null, null, new AppProperties.Clients("http://web.example", "http://phone.example", "vbank://app/topup/"), null);
+                null, null, new AppProperties.Clients("http://web.example", "http://phone.example", "vbank://app/topup/"), null, null);
 
         service = new TopUpService(transfers, providerEvents, accounts, accountService, users, ledger, ledgerTx,
                 new PaymentRails(List.of(rail, phoneRail)), mock(AuditService.class), events, props, new TransactionTemplate(tm), clock,

@@ -41,7 +41,7 @@ class PayPalAdapterTest {
     void setUp() {
         AppProperties props = new AppProperties(null, null, null, null, null, null, null, null,
                 new AppProperties.Rails(new AppProperties.PayPal(true, BASE, "client", "secret", "WH-1",
-                        Set.of("USD"), "Virtual Bank"), null, null), null, null);
+                        Set.of("USD"), "Virtual Bank"), null, null, null, null), null, null, null);
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         paypal = new PayPalAdapter(props, builder, new ObjectMapper(),

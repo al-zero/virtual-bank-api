@@ -40,7 +40,7 @@ class EcoCashAdapterTest {
                 "263771000000", "Virtual Bank", "ECOCASH", "VBANK01", "Harare", SVC, "epg_client", "client-secret",
                 "sandbox-api-user", "ENC(pw)", "800004", "12", Set.of("USD", "ZWG"));
         AppProperties props = new AppProperties("https://bank.example", null, null, null, null, null, null, null,
-                new AppProperties.Rails(null, null, cfg), null, null);
+                new AppProperties.Rails(null, null, cfg, null, null), null, null, null);
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         ecocash = new EcoCashAdapter(props, builder, new ObjectMapper());

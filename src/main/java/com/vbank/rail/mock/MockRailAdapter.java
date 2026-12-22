@@ -39,7 +39,7 @@ public class MockRailAdapter implements PaymentRailAdapter {
 
     @Override
     public Set<String> currencies() {
-        return Set.of("USD", "ZWG");
+        return Set.of("USD", "ZWG", "AED", "ZAR", "GBP", "SAR", "CNY", "JPY", "RUB");
     }
 
     @Override
