@@ -1,27 +1,97 @@
-# Virtual Bank API (phases 1, 3, 4 and the start of 5)
+# Virtual Bank API
 
-Spring Boot 3.3 / Java 21 / SQL Server. Phase 1 covers register, activation, login with lockout,
-refresh, logout, forgot and reset password, and the virtual account created at registration.
-Phase 3 adds the double-entry ledger and transfers; phase 4 adds top-ups through payment rails (PayPal first).
+The backend for **Virtual Bank**, a multi-currency banking project: a Spring Boot 3.3 API on Java 21, with SQL Server,
+Kafka and payment providers (Stripe, PayPal, EcoCash, Ziina). Customers hold accounts in nine currencies, send money,
+convert between currencies and top up or withdraw.
 
-## Run it
+Virtual Bank is three repositories:
+
+| Repository | What it is |
+| --- | --- |
+| [virtual-bank-api](https://github.com/al-zero/virtual-bank-api) (this one) | The API. Start here; both apps need it. |
+| [virtual-bank-web](https://github.com/al-zero/virtual-bank-web) | The Angular web portal |
+| [virtual-bank-app](https://github.com/al-zero/virtual-bank-app) | The Flutter mobile app |
+
+It is a personal project. Nothing here is meant to hold real money.
+
+## Getting started
+
+### 1. Install
+
+| Tool | Version | Check with |
+| --- | --- | --- |
+| Java (JDK) | 21 | `java -version` |
+| Maven | 3.9 or newer | `mvn -v` |
+| Docker Desktop | any recent | `docker compose version` |
+
+On an Apple Silicon Mac, turn on **Use Rosetta for x86_64/amd64 emulation** in Docker Desktop's settings (General).
+Microsoft only publishes SQL Server for Intel, so Docker runs it through Rosetta.
+
+### 2. Clone
+
+Keep the three repositories side by side; the web portal's instructions assume it.
+
+```bash
+mkdir virtual-bank && cd virtual-bank
+git clone https://github.com/al-zero/virtual-bank-api.git
+git clone https://github.com/al-zero/virtual-bank-web.git   # optional: the web portal
+git clone https://github.com/al-zero/virtual-bank-app.git   # optional: the mobile app
+cd virtual-bank-api
+```
+
+### 3. Start SQL Server and Kafka, then create the database
 
 ```bash
 docker compose up -d
-docker exec -it $(docker compose ps -q sqlserver) /opt/mssql-tools18/bin/sqlcmd \
-  -S localhost -U sa -P 'Vbank_Dev_Passw0rd!' -C -Q "IF DB_ID('vbank') IS NULL CREATE DATABASE vbank;"
-mvn spring-boot:run
+./scripts/create-db.sh      # waits for SQL Server to start (up to a minute), then creates the vbank database
 ```
 
-Provider keys never go in `src/main/resources/application.yml`. Pass them as environment variables
-(`PAYPAL_CLIENT_ID`, `ECOCASH_PAYMENTS_USERNAME`, ...) or put them in `config/application.yml` in this folder:
-Spring Boot loads it on top of the bundled config, and it is gitignored.
+### 4. Run the API
 
-Flyway creates the tables on start. Activation emails and SMS messages are printed in the
-application log (`ConsoleNotificationSender`); the 6-digit code and links are in there.
-Swagger UI: http://localhost:8080/swagger-ui.html
+```bash
+DEV_TOOLS_ENABLED=true mvn spring-boot:run
+```
 
-Tests: `mvn test` (unit tests only; no database needed).
+If `java -version` shows another version, point Maven at Java 21 first. On a Mac:
+`export JAVA_HOME=$(/usr/libexec/java_home -v 21)`.
+
+The API is ready when the log says `Started VirtualBankApplication`. Flyway creates all the tables on the first start.
+
+- Health check: http://localhost:8080/actuator/health returns `{"status":"UP"}`
+- API documentation: http://localhost:8080/swagger-ui.html
+
+`DEV_TOOLS_ENABLED=true` turns on two local-only helpers: "Add test money" (`POST /api/v1/dev/fund`) and a simulated
+payment provider (`MOCK`), so everything works without any payment keys. Never use it outside your own machine.
+
+### 5. Create your first user
+
+Open the web portal or the mobile app (see their READMEs) and register. Any mobile number in international format
+works, e.g. `+263771234567`. No real email or SMS is sent: the activation link and the 6-digit code are printed in
+the API's log, between `=== EMAIL to ...` and `=== SMS to ...` lines. Paste them on the Activate screen, sign in,
+set a transaction PIN in Settings, then use "Add test money" on an account.
+
+### Tests
+
+```bash
+mvn test      # unit tests; no database or Docker needed
+```
+
+### Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| `Port 8080 was already in use` | Stop the other program, or run with `SERVER_PORT=8081` (then point the apps at 8081) |
+| `Login failed for user 'sa'` or `Connection refused` on start | SQL Server is still starting; run `./scripts/create-db.sh`, which waits for it |
+| `Port 1433` or `9092` already allocated | Another SQL Server or Kafka is running; stop it, or change the port in `docker-compose.yml` |
+| SQL Server container keeps restarting on a Mac | Turn on Rosetta in Docker Desktop (step 1) and give Docker at least 2 GB of memory |
+| `invalid target release: 21` | Maven is using an older Java; set `JAVA_HOME` as shown in step 4 |
+
+### Payment providers (optional)
+
+Every provider is off by default. Keys never go in `src/main/resources/application.yml`: pass them as environment
+variables (`STRIPE_SECRET_KEY`, `PAYPAL_CLIENT_ID`, ...) or put them in `config/application.yml` in this folder.
+Spring Boot loads that file on top of the bundled one, and Git ignores it. Each provider's setup is described below:
+Stripe, PayPal, EcoCash and Ziina.
 
 ## Try the flow
 
@@ -39,28 +109,30 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
 
 ## Endpoints (under /api/v1)
 
+The full list, with request and response shapes, is in Swagger UI (http://localhost:8080/swagger-ui.html).
+
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | /auth/register | 201, 400, 409. Creates user and PENDING account, sends email link and SMS link + code |
+| POST | /auth/register | 201, 400, 409. Creates the user and a PENDING account, sends an email link and an SMS code |
 | GET | /auth/verify-email?token= | Link from the email |
-| GET | /auth/verify-mobile?token= | Link from the SMS |
-| POST | /auth/verify-mobile | `{email, code}`; code dies after 5 wrong tries |
-| POST | /auth/resend-activation | `{email, channel: EMAIL or MOBILE}`; 3 resends per hour, always 202 for unknown emails |
-| POST | /auth/login | 200, 401, 403 (not activated), 423 (locked, with `retryAfterSeconds` and `Retry-After`) |
-| POST | /auth/refresh | Rotates the refresh token; reuse of an old one revokes every session |
-| POST | /auth/logout | Body `{refreshToken}` |
-| POST | /auth/forgot-password | Always 202 |
-| POST | /auth/reset-password | Clears the lock and revokes all refresh tokens |
-| GET | /me, /me/security-events | Bearer token |
-| GET | /accounts/me | First (registration) account: number, status, balance |
-| GET | /accounts | All of the user's accounts, one per currency |
-| POST | /accounts | `{currency}` opens an account in another supported currency (USD, ZWG) |
-| GET | /accounts/{number} | Balance plus today's transfer limits and usage |
-| GET | /accounts/{number}/transactions?page=&size= | History, newest first, with `hasMore` |
-| GET | /accounts/lookup/{number} | Recipient check before sending: currency and masked name ("Alice T.") |
-| PUT | /me/pin | `{password, pin}` sets or changes the 6-digit transaction PIN; also clears a PIN lock |
-| POST | /transfers | `{fromAccountNumber, toAccountNumber, amount, description?, pin}`, optional `Idempotency-Key` header |
-| POST | /dev/fund | `{accountNumber, amount}` test money; only with `DEV_TOOLS_ENABLED=true` |
+| POST | /auth/verify-mobile | `{email, code}`; the code stops working after 5 wrong tries |
+| POST | /auth/resend-activation | `{email, channel: EMAIL or MOBILE}`; 3 resends per hour |
+| POST | /auth/login | 200, 401, 403 (not activated), 423 (locked, with `retryAfterSeconds`) |
+| POST | /auth/refresh, /auth/logout | Rotates the refresh token; reusing an old one signs out every session |
+| POST | /auth/forgot-password, /auth/reset-password | Always 202 for the first; the second clears a lock |
+| GET | /me, /me/security-events | Profile and security activity |
+| PUT | /me/pin | `{password, pin}` sets or changes the 6-digit transaction PIN |
+| GET, POST | /accounts | List accounts, or open one in another currency with `{currency}` |
+| GET | /accounts/{number}, /accounts/{number}/transactions | Balance with today's limits; paged history |
+| GET | /accounts/lookup/{number} | Recipient check before sending: currency and masked name |
+| POST | /transfers | Send money (same currency, PIN, optional `Idempotency-Key`) |
+| GET | /fx/rates · POST /fx/quotes, /fx/conversions | Convert between your own currencies |
+| GET | /rails | The payment providers switched on, with their currencies |
+| POST, GET | /topups, /topups/{id}, /topups/{id}/capture | Add money from a provider |
+| POST | /withdrawals, /withdrawals/{id}/refresh | Send money out to a provider |
+| POST | /moves, /moves/{id}/refresh | PayPal to EcoCash (or back) in one step |
+| POST | /webhooks/{rail} | Provider callbacks; the signature is checked first |
+| POST | /dev/fund | Test money; only with `DEV_TOOLS_ENABLED=true` |
 
 ## Rules implemented
 
@@ -72,7 +144,7 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
 - Events (`user.registered`, `user.activated`, `password.reset.requested`, `security.event`) go to the
   `outbox_events` table through `EventPublisher`, in the same transaction as the change. See Kafka below.
 
-## Ledger and transfers (phase 3)
+## Ledger and transfers
 
 - Every movement is one `ledger_transactions` row plus two `ledger_entries` (signed amounts that sum to zero).
   Both tables are append-only, enforced by database triggers; corrections will be reversing transactions.
@@ -89,7 +161,7 @@ curl -s localhost:8080/api/v1/accounts/me -H "Authorization: Bearer <ACCESS_TOKE
   `RECIPIENT_NOT_FOUND`, `RECIPIENT_INACTIVE`, `CURRENCY_MISMATCH`, `LIMIT_PER_TRANSFER`, `LIMIT_DAILY`,
   `IDEMPOTENCY_KEY_REUSED`, `CONCURRENT_UPDATE`.
 
-The Postman collection `postman/Virtual Bank API.postman_collection.json` covers phases 1 and 3. Set the
+The Postman collection `postman/Virtual Bank API.postman_collection.json` covers sign-up and transfers. Set the
 `email`/`password` and `recipientEmail`/`recipientPassword` collection variables to two activated users, then run the
 "Phase 3 - Ledger & transfers" folder in order. From the terminal:
 `postman collection run "postman/Virtual Bank API.postman_collection.json" -i "Phase 3 - Ledger & transfers"`.
@@ -98,7 +170,7 @@ To try transfers locally, start with `DEV_TOOLS_ENABLED=true mvn spring-boot:run
 through `/dev/fund`, then send. When querying the database with `sqlcmd`, pass `-I`: the filtered unique indexes
 on `accounts` need `QUOTED_IDENTIFIER ON` for any insert or update.
 
-## Top-ups through payment rails (phase 4)
+## Top-ups through payment rails
 
 Money from outside always lands in the virtual account first; rails never pay each other directly.
 
@@ -131,7 +203,7 @@ Money is never sent before it is held:
 
 - **PayPal** pays to a PayPal email (Payouts API). `UNCLAIMED` (the email has no PayPal account yet) stays
   processing; PayPal returns it after 30 days and the customer is refunded automatically.
-- **Simulated payout** (T39, `app.rails.simulated-payout`): for rails without a payout API (EcoCash, Square, ...).
+- **Simulated payout** (`app.rails.simulated-payout`): for rails without a payout API (EcoCash, Square, ...).
   Clearly labelled; the ledger moves the money out like a real payout but nothing reaches the destination.
 - Withdrawals share the daily limit with transfers; a returned withdrawal no longer counts.
 - Events: `payout.completed`, `payout.failed`. Webhooks: add `PAYMENT.PAYOUTS-ITEM.*` to the PayPal webhook.
@@ -156,7 +228,7 @@ Setup (developers.ecocash.co.zw, free sandbox):
    encrypted password in the **API Console**: `ECOCASH_CLIENT_ID`, `ECOCASH_CLIENT_SECRET`, `ECOCASH_API_USERNAME`,
    `ECOCASH_API_PASSWORD_ENCRYPTED`. Without these EcoCash offers top-ups only.
 
-### PayPal sandbox setup (T34)
+### PayPal sandbox setup
 
 1. Sign in at developer.paypal.com → Apps & Credentials → **Sandbox** → Create App (type Merchant).
    Copy the Client ID and Secret.
@@ -175,7 +247,7 @@ Setup (developers.ecocash.co.zw, free sandbox):
 PayPal does not support ZWG, so PayPal top-ups are USD only (`app.rails.paypal.currencies`). Top-ups are capped
 at the currency's per-transfer limit.
 
-## Kafka (T38)
+## Kafka
 
 `docker compose up -d` also starts a single-node Kafka on `localhost:9092`. Start the API with `KAFKA_ENABLED=true`.
 Without it nothing changes: events simply wait in `outbox_events`, and are sent in order once it is switched on.
@@ -194,14 +266,7 @@ Without it nothing changes: events simply wait in `outbox_events`, and are sent 
 
 Inspect a topic: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic transfer.completed --from-beginning --property print.headers=true`
 
-## Known limits (deliberate for phase 1)
-
-- Register returns 409 for a taken email or mobile, which reveals that it is registered. Common trade-off for sign-up UX.
-- Rate limiter is in memory (one instance).
-- Notifications are logged, not sent. Implement `NotificationSender` for real SMTP and an SMS gateway.
-- No integration tests yet: add Testcontainers (SQL Server) next.
-
-### Gulf top-ups: Ziina (phase 5, T44)
+### Gulf top-ups: Ziina
 
 Users can open an **AED** account (`POST /api/v1/accounts` with `{"currency":"AED"}`) and top it up through Ziina (UAE):
 
@@ -213,7 +278,7 @@ Users can open an **AED** account (`POST /api/v1/accounts` with `{"currency":"AE
   per account). Ziina signs the body as hex HMAC-SHA256 in `X-Hmac-Signature`. Only `payment_intent.status.updated`
   is acted on.
 - **Top-up only.** Ziina's Transfer API pays other Ziina users, not banks or wallets, and has no test mode.
-  Withdrawals from AED use the labelled simulated payout. AED cannot move to USD rails until there is an FX step.
+  Withdrawals from AED use the labelled simulated payout; convert AED to USD to use the USD rails.
 - Ziina has no separate sandbox host. `ZIINA_TEST=true` (the default) creates test payments, where any card works
   and nothing is charged.
 
@@ -287,3 +352,10 @@ onward leg (destination, limits, payout rail) is checked **before** anything mov
 Status: `PAYING_IN` → `SENDING` → `COMPLETED`, or `KEPT` (in the account; `note` says why) or `FAILED` (nothing
 taken). Poll `POST /api/v1/moves/{id}/refresh`. After a PayPal approval the browser comes back to the portal's
 `/move?move=<id>` or the app's `vbank://app/move/<id>`. Both legs appear in the account history.
+
+## Known limits
+
+- Register returns 409 for a taken email or mobile, which reveals that it is registered. Common trade-off for sign-up UX.
+- Rate limiter is in memory (one instance).
+- Notifications are logged, not sent. Implement `NotificationSender` for real SMTP and an SMS gateway.
+- No automated integration tests against a real database yet (Testcontainers would be the next step).

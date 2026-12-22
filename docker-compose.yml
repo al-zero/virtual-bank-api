@@ -1,6 +1,8 @@
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    # Microsoft publishes this image for Intel only; Apple Silicon Macs run it through Rosetta.
+    platform: linux/amd64
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "Vbank_Dev_Passw0rd!"
@@ -8,7 +10,7 @@ services:
       - "1433:1433"
     volumes:
       - sqldata:/var/opt/mssql
-  # T38: single-node Kafka (KRaft, no ZooKeeper) on localhost:9092. Start the API with KAFKA_ENABLED=true.
+  # Single-node Kafka (KRaft, no ZooKeeper) on localhost:9092. Start the API with KAFKA_ENABLED=true.
   kafka:
     image: apache/kafka:3.8.1
     ports:
